@@ -1,0 +1,1123 @@
+//	Program developed by
+//	
+//	Faculty of Informatics
+//	University of the Basque Country
+//	http://www.ehu.eus/if
+//
+// to compile it: gcc draw-triangles-and-objects-1+1-obj-barycentric-texture.c load-ppm.c load_obj_joseba.c -lGL -lGLU -lglut -lm
+//
+//  or simply:    gcc *.c -lGL -lGLU -lglut -lm
+//
+
+
+#include <GL/glut.h>
+#include <stdio.h>
+#include <string.h>
+#include <math.h>
+//#include "load-triangle.h"
+#include "obj.h"
+
+
+// texture information
+// texture information
+
+extern int load_ppm(char *file, unsigned char **buffer_ptr, int *width_ptr, int * height_ptr);
+unsigned char *texture_buffer;
+int texture_width,texture_height,viewport_size;
+
+int face_index;
+//triangle *triangle_ptr;
+object3d *object_list_ptr;
+object3d *selected_ptr;
+int draw_all;
+int lines_only;
+int objects;
+int camera;
+char transformation;
+int local_transformation;
+int object_view;
+int draw_normals;
+int flatmode;
+int parallel;
+char file_name_buffer[100];
+int draw_back_faces;
+
+
+// TODO  m = m1 * m2 
+// Multiply matrices m1 and m2 and store the product in matrix m. 
+void mxm(double *m, double*m1, double *m2)
+{
+}
+
+
+// TODO
+void apply_transformation_to_camera_left(double *m)
+{
+}
+
+// TODO
+void apply_transformation_to_camera_right(double m[16])
+{
+}
+
+// TODO
+void apply_transformation_to_object_left(double m[16])
+{
+}
+
+// TODO
+void apply_transformation_to_object_right(double m[16])
+{
+}
+
+
+unsigned char *texture_color(float u, float v)
+{
+    int column;
+    int row;
+    size_t offset;
+
+    /*
+     * Convert normalized texture coordinates into discrete PPM coordinates.
+     *
+     * u = 0.0 is the left side.
+     * u = 1.0 is the right side.
+     *
+     * v = 0.0 is the bottom in OpenGL, but PPM row 0 is the top,
+     * so the vertical coordinate must be inverted.
+     */
+    column = (int)(u * texture_width);
+    row = (int)((1.0f - v) * texture_height);
+
+    /*
+     * Protect against rounding at the image boundaries.
+     * Valid columns are 0 through texture_width - 1.
+     * Valid rows are 0 through texture_height - 1.
+     */
+    if (column < 0)
+        column = 0;
+    else if (column >= texture_width)
+        column = texture_width - 1;
+
+    if (row < 0)
+        row = 0;
+    else if (row >= texture_height)
+        row = texture_height - 1;
+
+    /*
+     * Convert the two-dimensional PPM position into a one-dimensional
+     * pixel number:
+     *
+     *     pixel number = row * row width + column
+     *
+     * Each P6 pixel occupies three bytes: red, green and blue.
+     */
+    offset = 3 * ((size_t)row * texture_width + column);
+
+    return texture_buffer + offset;
+}
+
+void print_matrix16(double *m)
+{
+int i;
+
+for (i = 0;i<4;i++)
+   printf("%lf, %lf, %lf, %lf\n",m[i*4],m[i*4+1],m[i*4+2], m[i*4+3]);
+}
+
+
+// TODO  res = m * v 
+// Multiply vector v by matrix m and store it in the vector indicated by the res pointer. 
+// It assumes that the fourth component of vector v and result res is 0.
+void mxv(double *res, double *m, double *v)
+{
+    res[0] = v[0];
+    res[1] = v[1];
+    res[2] = v[2];
+}
+
+
+
+// TODO  pptr = m * p 
+// Multiply point p by matrix m and store it in the point indicated by pptr. 
+// It assumes that the fourth component of point p is 1.
+// If the result's fourth component w is not 1, according to the matrix's fourth row, return its equivalent: x/w, y/w and z/w.
+void mxp(point3 *pptr, double m[16], point3 p)
+{
+    pptr->x = p.x;
+    pptr->y = p.y;
+    pptr->z = p.z;
+}
+
+
+// TODO obtain the coordinates of the object's vertices and normal vectors in the camera reference system
+void obtain_camera_view(object3d *optr)
+{
+int i;
+
+// TODO  get point in the viewer coordinate system and project it
+// TODO get the vectors in camera system-
+for (i = 0; i<optr->num_vertices; i++) 
+    { 
+    //TODO aldatu
+    // get viewer coordinates
+    optr->vertex_table[i].camcoord.x= optr->vertex_table[i].coord.x;
+    optr->vertex_table[i].camcoord.y= optr->vertex_table[i].coord.y;
+    optr->vertex_table[i].camcoord.z= optr->vertex_table[i].coord.z;
+    // TODO change
+    // Get projected coordinates
+    optr->vertex_table[i].proedcoord.x = optr->vertex_table[i].camcoord.x;
+    optr->vertex_table[i].proedcoord.y = optr->vertex_table[i].camcoord.y;
+    optr->vertex_table[i].proedcoord.z = optr->vertex_table[i].camcoord.z;
+    // TODO change
+    // get normal vector in camera coordinates
+    optr->vertex_table[i].Ncam[0] = optr->vertex_table[i].N[0];
+    optr->vertex_table[i].Ncam[1] = optr->vertex_table[i].N[1];
+    optr->vertex_table[i].Ncam[2] = optr->vertex_table[i].N[2];
+    }
+      
+// TODO get the face normal in the viewer coordinate system 
+for (i = 0; i<optr->num_faces; i++) 
+    {
+    // TODO change
+    optr->face_table[i].Ncam[0] = optr->face_table[i].N[0];
+    optr->face_table[i].Ncam[1] = optr->face_table[i].N[1];
+    optr->face_table[i].Ncam[2] = optr->face_table[i].N[2];
+    }
+}
+
+
+
+void obtain_modelview(double *m1, double *m2)
+{
+}
+
+void obtain_table(double* M) 
+{
+}
+
+
+void calculate_lighting(object3d *optr, int ti)
+{
+}
+
+
+void draw_edge(object3d *optr, int ind1, int ind2, int is_back_face)
+{
+    unsigned char *colorv;
+    point3 *p1ptr, *p2ptr;
+    double u1, v1, u2, v2;
+    double dx, dy, dz, du, dv;
+    double pixel_distance;
+    double t, x, y, z, u, v;
+    int step_count, i;
+
+    // backfaces are drawn in red 
+    // the color for an object without texture is in optr->rgb
+    // if the object has texture each pixel must compute the colour: call to texture_color(u,v) to get it!
+    if(is_back_face)
+        {  // we know that back-faces must be drawn in red, because if draw_back_faces is 0, 
+        // the function draw_polygon finishes without drawing anything. And so, it does not call to 
+        // draw_triangle  which calls to draw_edge(). So we are here because back-faces must be drawn in red.
+        glColor3ub(255,0,0); // red
+        }
+    else
+        { 
+        // if the object does not have texture, then the colour to be used is the colour of the object
+        if (optr->has_texture) 
+            {
+            // get the colour corresponding to (u,v) coordinates of the first point
+            // we will use these coordinates to catch its colour in the texture.
+            colorv = texture_color(optr->vertex_table[ind1].u, optr->vertex_table[ind1].v);
+            // set the colour to be used to draw next pixel(s)
+            glColor3ub(colorv[0],colorv[1],colorv[2]);
+            }
+        else
+            {  
+            // if the object does not have any texture use the colour of the object.          
+            glColor3ub(optr->rgb.r,optr->rgb.g,optr->rgb.b);
+            }
+        }
+
+    // grab the two endpoints (already-projected coordinates) and their texture coords
+    p1ptr = &(optr->vertex_table[ind1].proedcoord);
+    p2ptr = &(optr->vertex_table[ind2].proedcoord);
+    u1 = optr->vertex_table[ind1].u;  v1 = optr->vertex_table[ind1].v;
+    u2 = optr->vertex_table[ind2].u;  v2 = optr->vertex_table[ind2].v;
+
+    dx = p2ptr->x - p1ptr->x;
+    dy = p2ptr->y - p1ptr->y;
+    dz = p2ptr->z - p1ptr->z;
+    du = u2 - u1;
+    dv = v2 - v1;
+
+    // distance of the larger axis span
+    pixel_distance = 2.0 / (double)viewport_size;
+    step_count = (int)(fmax(fabs(dx), fabs(dy)) / pixel_distance);
+    if (step_count == 0) step_count = 1;
+
+    glBegin(GL_POINTS);
+    for (i = 0; i <= step_count; i++)
+        {
+        t = (double)i / (double)step_count;
+        x = p1ptr->x + t*dx;
+        y = p1ptr->y + t*dy;
+        z = p1ptr->z + t*dz;
+
+        if ((!is_back_face) && optr->has_texture)
+            {
+            u = u1 + t*du;
+            v = v1 + t*dv;
+            colorv = texture_color(u, v);
+            glColor3ub(colorv[0], colorv[1], colorv[2]);
+            }
+        glVertex3f((float)x, (float)y, (float)z);
+        }
+    glEnd();
+}
+
+// Given an edge from vertex ind_a to vertex ind_b, find the point on that
+// edge at height y_target. Writes the result into *x_out, *z_out, *u_out, *v_out
+void point_on_edge_at_y(object3d *optr, int ind_a, int ind_b, double y_target,
+                         double *x_out, double *z_out, double *u_out, double *v_out)
+{
+    point3 *pa = &(optr->vertex_table[ind_a].proedcoord);
+    point3 *pb = &(optr->vertex_table[ind_b].proedcoord);
+    double ua = optr->vertex_table[ind_a].u, va = optr->vertex_table[ind_a].v;
+    double ub = optr->vertex_table[ind_b].u, vb = optr->vertex_table[ind_b].v;
+    double t;
+
+    t = (y_target - pa->y) / (pb->y - pa->y);
+
+    *x_out = pa->x + t * (pb->x - pa->x);
+    *z_out = pa->z + t * (pb->z - pa->z);
+    *u_out = ua + t * (ub - ua);
+    *v_out = va + t * (vb - va);
+}
+
+// Draws one row of the triangle at fixed height y, between two given
+// edge points. Steps along x in pixel_distance increments.
+void fill_horizontal_segment(object3d *optr, double y,
+                            double xa, double za, double ua, double va,
+                            double xb, double zb, double ub, double vb,
+                            int is_back_face)
+{
+    double x_left, z_left, u_left, v_left;
+    double x_right, z_right, u_right, v_right;
+    double pixel_distance, s, x, z, u, v;
+    unsigned char *colorv;
+    int step_count, i;
+
+    // order the two edge points left-to-right
+    if (xa <= xb)
+        {
+        x_left = xa; z_left = za; u_left = ua; v_left = va;
+        x_right = xb; z_right = zb; u_right = ub; v_right = vb;
+        }
+    else
+        {
+        x_left = xb; z_left = zb; u_left = ub; v_left = vb;
+        x_right = xa; z_right = za; u_right = ua; v_right = va;
+        }
+
+    pixel_distance = 2.0 / (double)viewport_size;
+    step_count = (int)(fabs(x_right - x_left) / pixel_distance);
+    if (step_count == 0) step_count = 1;
+
+    // non-textured color is fixed for the whole row, textured color is
+    // recomputed per-pixel inside the loop below
+    if (is_back_face)
+        {
+        glColor3ub(255,0,0);
+        }
+    else if (!optr->has_texture)
+        {
+        glColor3ub(optr->rgb.r, optr->rgb.g, optr->rgb.b);
+        }
+
+    glBegin(GL_POINTS);
+    for (i = 0; i <= step_count; i++)
+        {
+        s = (double)i / (double)step_count;
+        x = x_left + s * (x_right - x_left);
+        z = z_left + s * (z_right - z_left);
+
+        if ((!is_back_face) && optr->has_texture)
+            {
+            u = u_left + s * (u_right - u_left);
+            v = v_left + s * (v_right - v_left);
+            colorv = texture_color(u, v);
+            glColor3ub(colorv[0], colorv[1], colorv[2]);
+            }
+        glVertex3f((float)x, (float)y, (float)z);
+        }
+    glEnd();
+}
+
+// Fills all horizontal lines between y_start and y_end, where each line's 
+// two boundary points come from edge a (edge_a1,edge_a2)
+// and edge b (edge_b1,edge_b2). Used once per triangle half.
+void fill_triangle_region(object3d *optr,
+                           int edge_a1, int edge_a2,
+                           int edge_b1, int edge_b2,
+                           double y_start, double y_end,
+                           int is_back_face)
+{
+    double pixel_distance, y;
+    double xa, za, ua, va;
+    double xb, zb, ub, vb;
+    int step_count, i;
+
+    if (y_start == y_end) return;
+
+    pixel_distance = 2.0 / (double)viewport_size;
+    step_count = (int)(fabs(y_start - y_end) / pixel_distance);
+    if (step_count == 0) step_count = 1;
+
+    for (i = 0; i <= step_count; i++)
+        {
+        y = y_start + (y_end - y_start) * ((double)i / (double)step_count);
+
+        point_on_edge_at_y(optr, edge_a1, edge_a2, y, &xa, &za, &ua, &va);
+        point_on_edge_at_y(optr, edge_b1, edge_b2, y, &xb, &zb, &ub, &vb);
+
+        fill_horizontal_segment(optr, y, xa, za, ua, va, xb, zb, ub, vb, is_back_face);
+        }
+}
+
+/* fidx is the face index
+** i1 if the face has more than 3 vertices there will be more than 1 triangle, 
+** i1 indicates the ith triangle of the face:
+**  a.- The first vertex and the next two vertices form the first triangle, so
+        0, 1, 2 are the indices of the vertices and i1 will be 1
+    b.- the first vertex and the third and fourth vertices form the next triangle. So
+        0, 2, 3 are the indices and consequently 1i will be 2 (second triangle of the 
+        face)
+    c.- 0, 3, 4 form the next triangle and so i1= 3...
+** is_back_face indicates that the face is a backface. Depending of the state of the application tha face will be drawn in red or it will not be drawn
+*/
+void draw_triangle(object3d *optr, int fidx, int i1, int is_back_face)
+{
+    point3 *top_point_ptr, *bottom_point_ptr, *middle_point_ptr;
+    float x, y, z, u, v, nx, ny;
+    float length, l12, l23, l13, d1v23, d2v13, d3v12;
+    float line_interval,pixel_distance;
+    float alpha, beta, gamma;
+    float top_effect, bottom_effect, middle_effect;
+    float *long_ptr,*medium_ptr, *short_ptr;
+    float  long_length, parallel_length;
+    int parallel_count_along_long, inner_count;
+    int line_count,i,j;
+    int ind0, ind1, ind2, top_index, middle_index, bottom_index;
+    point3 *p1ptr, *p2ptr, *p3ptr;
+    double *camera_normal;
+    double transformation,second_transformation;
+    float x1,x2, y1;
+    unsigned char r,g,b;
+    unsigned char *colorv;
+
+    // obtain the triangle's three vertices
+    ind0 = optr->face_table[fidx].vertex_ind_table[0];
+    ind1 = optr->face_table[fidx].vertex_ind_table[i1];
+    ind2 = optr->face_table[fidx].vertex_ind_table[i1+1];
+
+
+    p1ptr = &(optr->vertex_table[ind0].proedcoord);
+    p2ptr = &(optr->vertex_table[ind1].proedcoord);
+    p3ptr = &(optr->vertex_table[ind2].proedcoord);
+        
+    // I will draw everything point by point!!     
+    // first I will calculate what the distance between two pixels is in our world (the world between -1 and 1)       
+    pixel_distance = 2.0/(float)viewport_size;
+
+    int vert_idx[3] = { ind0, ind1, ind2 };
+    double ys[3] = {
+        optr->vertex_table[ind0].proedcoord.y,
+        optr->vertex_table[ind1].proedcoord.y,
+        optr->vertex_table[ind2].proedcoord.y
+        };
+    int tmp;
+
+    // sort indexes by y, [0] = top, [1] = middle, [2] = bottom
+    if (ys[0] < ys[1]) {
+        double ty = ys[0]; ys[0] = ys[1]; ys[1] = ty;
+        tmp = vert_idx[0]; vert_idx[0] = vert_idx[1]; vert_idx[1] = tmp;
+    }
+    if (ys[1] < ys[2]) {
+        double ty = ys[1]; ys[1] = ys[2]; ys[2] = ty;
+        tmp = vert_idx[1]; vert_idx[1] = vert_idx[2]; vert_idx[2] = tmp;
+    }
+    if (ys[0] < ys[1]) {
+        double ty = ys[0]; ys[0] = ys[1]; ys[1] = ty;
+        tmp = vert_idx[0]; vert_idx[0] = vert_idx[1]; vert_idx[1] = tmp;
+    }
+
+    top_index    = vert_idx[0];
+    middle_index = vert_idx[1];
+    bottom_index = vert_idx[2];
+
+    top_point_ptr    = &(optr->vertex_table[top_index].proedcoord);
+    middle_point_ptr = &(optr->vertex_table[middle_index].proedcoord);
+    bottom_point_ptr = &(optr->vertex_table[bottom_index].proedcoord);
+
+        // take the colour of the object
+        r = optr->rgb.r;  // from double to unsigned char!
+        g = optr->rgb.g;  // from double to unsigned char!
+        b = optr->rgb.b;  // from double to unsigned char!
+        // set or change the colour that will be used to draw
+        glColor3ub(r,g,b);
+
+        // draw the 3 vertices
+        glBegin( GL_POINTS ); 
+        glColor3ub(255,255,255); // the vertices are drawn with white colour
+        glVertex3f(top_point_ptr->x, top_point_ptr->y, top_point_ptr->z );
+        glVertex3f(middle_point_ptr->x, middle_point_ptr->y, middle_point_ptr->z );
+        glVertex3f(bottom_point_ptr->x, bottom_point_ptr->y, bottom_point_ptr->z );
+        glEnd(); 
+            
+            // edge 1-2
+        draw_edge(optr,top_index,bottom_index, is_back_face);
+            // edge 1-3
+        draw_edge(optr,top_index,middle_index, is_back_face);
+            // edge 2-3
+        draw_edge(optr,middle_index,bottom_index, is_back_face);
+    // if the user wants only the limits of the triangles (only edges) the work is done.
+    if (lines_only == 1) return; 
+        
+    // In other case the triangle must be filled, fill the triangle drawing 
+    // horizontal segments
+    
+    // upper region, top->middle edge and top->bottom edge
+    fill_triangle_region(optr, top_index, middle_index, top_index, bottom_index,
+                        top_point_ptr->y, middle_point_ptr->y, is_back_face);
+
+    // lower region, middle->bottom edge and top->bottom edge
+    fill_triangle_region(optr, middle_index, bottom_index, top_index, bottom_index,
+                        middle_point_ptr->y, bottom_point_ptr->y, is_back_face);
+    
+    return;
+}
+
+void draw_polygon(object3d *optr, int ti)
+{
+int i, ind0, ind1, ind2;
+int is_back_face;
+double * camera_normal;
+
+if (ti >= optr->num_faces) return;
+// I will calculate visibility using the first three vertices.
+ind0 = optr->face_table[ti].vertex_ind_table[0];
+ind1 = optr->face_table[ti].vertex_ind_table[1];
+ind2 = optr->face_table[ti].vertex_ind_table[2];
+
+// TODO decide whether it should be drawn: do not draw those outside the viewing volume
+
+is_back_face = 0;
+// TODO back face?
+// is_back_face = ...
+if ((!draw_back_faces)&&is_back_face)
+    {
+    // Back culling...
+    return;
+    }
+if (optr->has_texture == 0) 
+        {
+        // TODO calculate the color of each vertex according to the lights and the orientation of the camera and object.
+        calculate_lighting(optr, ti);
+        }
+// if it has reached this point, I must draw all its triangles
+for (i = 1; i<(optr->face_table[ti].num_vertices-1); i++)  // draw as triangles: two triangles with 4 vertices, 3 with five...
+    draw_triangle(optr, ti, i, is_back_face);
+}
+
+
+
+
+static void draw(void)
+{
+float u,v;
+int i,j;
+object3d *auxptr;
+double spotlight_direction[3];
+
+
+  // objects are required in order to draw
+  // cannot draw without objects
+if (object_list_ptr ==0) return;
+
+// clear viewport...
+if (objects == 1) glClear( GL_DEPTH_BUFFER_BIT|GL_COLOR_BUFFER_BIT );
+    else 
+      {
+      if (draw_all == 0) glClear( GL_DEPTH_BUFFER_BIT|GL_COLOR_BUFFER_BIT );
+      }
+// TODO obtain the matrix that converts to the viewer or camera reference system
+
+// TODO update the lights' information in the camera view (both positions and directions)
+
+if (objects == 1)
+    {
+    if (draw_all == 1)
+        {
+        //printf("drawing objects\n");
+        for (auxptr =object_list_ptr; auxptr != 0; auxptr = auxptr->hptr)
+            {
+            // TODO record how the camera sees the object in the object's own structure.
+            obtain_camera_view(auxptr);
+            //printf("I have the object in the camera view\n");
+            for (i =0; i < auxptr->num_faces; i++)
+                {
+                draw_polygon(auxptr,i);
+                }
+            }
+        }
+      else
+        {
+        // TODO record how the camera sees the object in the object's own structure.
+        obtain_camera_view(selected_ptr);
+        for (i =0; i < selected_ptr->num_faces; i++)
+            {
+            draw_polygon(selected_ptr,i);
+            }
+        }
+    }
+  else
+    {
+    // TODO record how the camera sees the object in the object's own structure.
+    obtain_camera_view(selected_ptr);
+    draw_polygon(selected_ptr,face_index);
+    }
+glFlush();
+}
+
+void calculate_object_normals(object3d *optr)
+{
+}
+
+
+void read_from_file(char *file_name, object3d **foptrptr)
+{
+int i,retval;
+object3d *optr;
+
+    printf("Reading data from file %s\n",file_name);
+    optr = (object3d *)malloc(sizeof(object3d));
+    optr->rgb.r = 0;
+    //int read_wavefront(char * file_name, object3d * object_ptr) {
+    retval = read_wavefront(file_name, optr);
+    if (retval != 0) 
+         {
+         printf("I had problems while reading data from file %s\n",file_name_buffer);
+         free(optr);
+         }
+       else
+         {
+        /*
+         //printf("object matrix...\n");
+         optr->mptr = (mlist *)malloc(sizeof(mlist));
+         for (i=0; i<16; i++) optr->mptr->m[i] =0;
+         optr->mptr->m[0] = 1.0;
+         optr->mptr->m[5] = 1.0;
+         optr->mptr->m[10] = 1.0;
+         optr->mptr->m[15] = 1.0;
+         optr->mptr->hptr = 0;
+         */
+         //printf("the information goes to the object or camera list...\n");
+         optr->hptr = *foptrptr;
+         *foptrptr = optr;
+         //printf("calculating normals\n");
+         //for (i = 0; i< optr->num_vertices; i++) printf("%lf %lf %lf\n", optr->vertex_table[i].coord.x,optr->vertex_table[i].coord.y,optr->vertex_table[i].coord.z);
+         calculate_object_normals(optr);
+         selected_ptr = optr;
+         if (optr->has_texture && (texture_buffer ==0))
+            {
+            // we put the information of the texture in the buffer pointed by texture_buffer. The dimensions of the texture are loaded into texture_width and texture_height
+            retval = load_ppm("testura.ppm", &texture_buffer, &texture_width, &texture_height);
+            if (retval !=1) 
+                {
+                printf("The texture file does not exist (testura.ppm)\n");
+                optr->has_texture=0;
+                //exit(-1);
+                }
+            }
+         }
+     //printf("data read\n");
+}
+
+
+
+
+void x_transformation(int dir)
+{
+
+if (camera == 0)// I am transforming the object
+    {
+    if (transformation =='r')
+        {
+        // rotate cos(5) = 0.99619469809174;  // cos(5)
+        }
+      else
+        {
+        // traslate: 0.02?
+        }
+    }
+  else 
+    if (camera == 1) // I am transforming the camera
+      {
+      if (local_transformation == 1)// in flight mode, look left/right (rotation around y)
+        {
+        // TODO fly
+        }
+      else // analysis mode
+        {
+        if (selected_ptr !=0)
+            {
+             // analyze the selected object from farther right or left (by rotating!)
+             }
+        }
+      }
+    else   // transforming the lights
+      {
+      // rotate the sun or move the bulb
+      }
+}
+
+
+
+void y_transformation(int dir)
+{
+
+if (camera == 0)// I am transforming the object
+    {
+    if (transformation =='r')
+        {
+        // rotate cos(5) = 0.99619469809174;  // cos(5)
+        }
+      else
+        {
+        // traslate: 0.02?
+        }
+    }
+  else 
+    if (camera == 1) // I am transforming the camera
+      {
+      if (local_transformation == 1)// in flight mode, look left/right (rotation around y)
+        {
+        // TODO fly
+        }
+      else // analysis mode
+        {
+        if (selected_ptr !=0)
+            {
+             // analyze the selected object from above or below (by rotating!)
+             }
+        }
+      }
+    else   // transforming the lights
+      {
+      // rotate the sun or move the bulb
+      }
+}
+
+
+
+
+void z_transformation(int dir)
+{
+if (camera == 0) // transformation to the object
+    {
+    if (transformation =='r')
+        {
+        // rotate cos(5) = 0.99619469809174;  // cos(5) 
+        }
+      else
+        {
+        // translate
+        } 
+    }
+  else   // transformation to the camera
+    if (camera == 1) 
+      {
+      // in flight mode always move the camera forward or backward.
+      // in analysis mode, to translate, move closer to the object (without passing it!! control the distance) or move away
+      // rotation in analysis mode (roll)
+      }
+    else   // transforming the lights
+      {
+      // move the bulb in the world or rotate the sun?
+      }
+}
+
+
+void undo()
+{
+}
+
+void point_camera_at_object()
+{
+}
+
+
+void print_state()
+{
+if (camera == 0)
+    {
+    if (local_transformation == 1) printf("\nyou are transforming the object (local transformation)\n");
+        else printf("\nyou are transforming the object (global transformation)\n");
+    }
+if (camera == 1) 
+    {
+    if (local_transformation == 1) printf("\nyou are transforming the camera in flight mode\n");
+        else printf("\nyou are transforming the camera in analysis mode\n");
+    }
+if (camera == 2)
+    {
+    printf("\nyou are transforming the lights\n");
+    }
+if (transformation=='t') printf("Translation is active\n");
+    else printf("Rotations are active\n");
+if (object_view) printf("you are showing the object's viewpoint (press `C` to switch to the camera's)\n");
+}
+
+// This function will be called whenever the user pushes one key
+static void keyboard (unsigned char key, int x, int y)
+{
+int retval;
+int i;
+FILE *obj_file;
+
+switch(key)
+	{
+	case 13: 
+	        if (object_list_ptr != 0)  // it must do nothing if there is no object
+	                         // if there is no object, do nothing
+	            {
+	            face_index ++;  // if it is the last one, make it the first
+		                // but what if it is the last one? It must be controlled!
+		    if (face_index == selected_ptr->num_faces) 
+		        {
+		        face_index = 0;
+		        if ((draw_all == 1) && (objects == 0))
+		            {
+		            glClear( GL_DEPTH_BUFFER_BIT|GL_COLOR_BUFFER_BIT );
+		            glFlush();
+		            }
+		        }
+		    }
+		break;
+	case 'd':
+		if (draw_all == 1) draw_all = 0;
+		    else draw_all = 1;
+		break;
+	case 'o':
+		if (objects == 1) objects = 0;
+		    else objects = 1;
+		break;
+	case 'c':
+	        if (camera ==0) // I am transforming the object.
+	            {
+	            if (object_view == 1) // if I am in the object view, I can switch to transforming lights, not the camera.
+	                {
+	                camera =2;
+	                printf("you are going to transform the lights (you are in the object view)\n");
+	                }
+		        else 
+		            {
+		            camera = 1;
+		            local_transformation = 1;  // I will enter flight mode
+	                 printf("you are going to transform the camera (you are in flight mode)\n");
+		            }
+	            }
+	          else
+		    {
+		    if (camera == 1) 
+		            {
+		            camera = 2;
+	                printf("you are going to transform the light \n");
+	                }
+		        else 
+		            {
+		            camera = 0;
+		            local_transformation = 1;  // I will enter flight mode
+	                    printf("you are going to transform the object (you have local transformation) \n");
+		            }
+		    } 
+		break;
+	case 'C':
+		if (object_view == 1) object_view = 0;
+		    else 
+		        {
+		        object_view = 1;
+		        if (camera == 1) 
+		            {
+		            camera=0;
+	                }
+		        local_transformation = 1;
+		        printf("you entered the object view and transformations will be applied locally \n");
+		        }
+		break;
+	case 'l':
+		if (lines_only == 1) lines_only = 0;
+		    else lines_only = 1;
+		break;
+	case 't':
+	        transformation = 't';
+	        printf("translations\n");
+		break;
+	case 'r':
+		transformation = 'r';
+		printf("rotations\n");
+		break;
+	case 'n':
+	        if (draw_normals == 0)
+	            {
+	            draw_normals = 1;
+		    printf("normals will be drawn\n");
+		    }
+		  else
+	            {
+	            draw_normals = 0;
+		    printf("normals will not be drawn\n");
+		    }
+		break;
+	case 'b':
+		if (draw_back_faces == 1) 
+		    {
+		    draw_back_faces = 0;
+		    printf("back faces will not be drawn\n");
+		    }
+		  else 
+		    {
+		    draw_back_faces = 1;
+		    printf("back faces will be drawn in red\n");
+		    }
+		break;
+	case 'g':
+	        if (object_view == 0) // in the object view the transformation will always be local.
+	            {
+	            if (local_transformation == 1)
+	                    {
+	                    local_transformation = 0;
+	                    if ((camera==1) &&(selected_ptr!=0)) 
+	                        {
+	                        point_camera_at_object();
+	                        //print_matrix16(M_kam);
+	                        }
+	                    }
+	                else local_transformation = 1;
+	            }
+	          else printf("transformations in the object view are always local\n");
+		break;
+    case 'x':
+                x_transformation(1);
+                break;
+    case 'y':
+                y_transformation(1);
+                break;
+    case 'z':
+                z_transformation(1);
+                break;
+    case 'X':
+                x_transformation(0);
+                break;
+    case 'Y':
+                y_transformation(0);
+                break;
+    case 'Z':
+                z_transformation(0);
+                break;
+    case 'u':
+                undo();
+                break;
+	case 'p':
+		if (parallel == 1) 
+		    {
+		    printf("it must be shown in perspective\n");
+		    parallel = 0;
+		    }
+		    else
+		    {
+		    printf("it must be shown in parallel\n");
+		     parallel = 1;
+		    }
+		break;
+	case 's':  // smooth lighting
+	        if (flatmode == 0)
+	            {
+	            flatmode = 1;
+		    printf("fixed lighting over the entire polygon\n");
+		    }
+		  else
+	            {
+	            flatmode = 0;
+		    printf("smooth lighting\n");
+		    }
+		break;
+	case '1':
+		// Turn the sun on/off
+		break;
+	case '2':
+		// Turn the bulb on/off
+		break;
+	case '3':
+		// Turn the object's spotlight on/off
+		break;
+	case '4':
+		// Turn the camera's spotlight on/off 
+		break;
+	case '+':
+		if (camera == 2) 
+		    {// Increase the spotlight aperture
+		    }
+		  else 
+		    {
+		    if (camera == 1)
+		        {// Increase the camera's viewing volume
+		        }
+		    }
+		break;
+	case '-':
+		if (camera == 2) 
+		    {// Decrease the spotlight aperture
+		    }
+		  else 
+		    {
+		    if (camera == 1)
+		        {// Decrease the camera's viewing volume
+		        }
+		    }
+		break;
+	case 'f':
+	        /*Ask for file*/
+	        printf("enter the file name\n"); 
+	        scanf("%s", &(file_name_buffer[0]));
+	        read_from_file(file_name_buffer,&object_list_ptr);
+	        face_index = 0;
+	        if ((local_transformation==0)&&(camera==1) &&(selected_ptr!=0)) point_camera_at_object();
+                break;
+    case 9: /* <TAB> */
+            if (object_list_ptr != 0) // it must do nothing without an object
+                            // if there is no object, do nothing
+                {
+                selected_ptr = selected_ptr->hptr;
+                /*The selection is circular, thus if we move out of the list we go back to the first element*/
+                if (selected_ptr == 0) selected_ptr = object_list_ptr;
+                face_index =0; // the selected polygon is the first one
+                if ((local_transformation == 0)&&(camera==1))
+                    {
+                    // the camera must be pointed at the object!!
+                    point_camera_at_object();
+                    }
+                }
+            break;
+	case 27:  // <ESC>
+		exit( 0 );
+		break;
+	default:
+		printf("%d %c\n", key, key );
+	}
+print_state();
+// The screen must be drawn to show the new triangle
+glutPostRedisplay();
+}
+
+
+void update_viewport (int width, int height)
+{
+if (width < height)  viewport_size = width;
+    else  viewport_size = height;
+glViewport(0,0,viewport_size,viewport_size);
+printf("new number of lines = %d\n",viewport_size);
+}
+       
+int main(int argc, char** argv)
+{
+int retval,i;
+
+	printf(" Triangles: internal points and texture\n Triangles with internal points and texture \n");
+	printf("Press <ESC> to finish\n");
+	glutInit(&argc,argv);
+	glutInitDisplayMode ( GLUT_RGB|GLUT_DEPTH );
+	viewport_size = 500;
+	glutInitWindowSize ( viewport_size, viewport_size );
+	glutInitWindowPosition ( 100, 100 );
+	glutCreateWindow( "KBG/GO praktika" );
+
+	glutDisplayFunc( draw );
+	glutKeyboardFunc( keyboard );
+	glutReshapeFunc( update_viewport);
+	/* we put the information of the texture in the buffer pointed by texture_buffer. The dimensions of the texture are loaded into texture_width and texture_height
+        retval = load_ppm("testura.ppm", &texture_buffer, &texture_width, &texture_height);
+        if (retval !=1) 
+            {
+            printf("The texture file does not exist (testura.ppm)\n");
+            exit(-1);
+            }
+             */ 
+    texture_buffer =0; texture_width=0;texture_height=0;
+	glClearColor( 0.0f, 0.0f, 0.7f, 1.0f );
+	glPolygonMode(GL_FRONT_AND_BACK, GL_LINE);
+        glEnable(GL_DEPTH_TEST); // enable the depth test (Z-buffer)
+        glDepthFunc(GL_GREATER);  glClearDepth(0.0);// Draw the largest
+        //glMatrixMode(GL_PROJECTION);
+        //glLoadIdentity();
+        //glOrtho(-1.0, 1.0, -1.0, 1.0, 1.0, -1.0);
+        //glMatrixMode(GL_MODELVIEW);
+        draw_all = 0;
+        lines_only =0;
+        objects = 0;
+        camera = 0;
+        object_list_ptr = 0;
+        selected_ptr = 0;
+        transformation = 'r';
+        local_transformation =1;
+        object_view =0;
+        draw_normals = 0;
+        flatmode = 0;
+        parallel = 1;
+        draw_back_faces = 1;
+        // TODO initialize the camera; it is initially located at (0,0,2.5)
+        
+        // TODO initialize the lights
+        
+        if (argc>1) read_from_file(argv[1],&object_list_ptr);
+            else 
+            {
+            // TODO erase messages and exit code!!
+            printf("Change this code section!!!! or run it with a file name containing an object\n");
+            printf("    change the code!!!! or run it with an object\n");
+            exit(0);
+            // TODO load some object[s] by default
+            /*
+            read_from_file("abioia-1+1.obj",&object_list_ptr);
+            if (selected_ptr != 0) 
+                { //selected_ptr->mptr->m[3] = -1.0;
+                }   
+            read_from_file("abioia-1+1.obj",&object_list_ptr);
+            if (selected_ptr != 0) 
+                { //selected_ptr->mptr->m[3] = 1.0;
+                }   
+            read_from_file("abioia-1+1.obj",&object_list_ptr);
+            if (selected_ptr != 0) 
+                { 
+                //selected_ptr->mptr->m[7] = -0.4;
+                //selected_ptr->mptr->m[11] = 0.5;
+                }   
+            read_from_file("abioia-1+1.obj",&object_list_ptr);
+            if (selected_ptr != 0) 
+                { //selected_ptr->mptr->m[11] = -0.7;
+                }        
+            read_from_file("abioia-1+1.obj",&object_list_ptr);
+            if (selected_ptr != 0) 
+                { //selected_ptr->mptr->m[7] = 0.7;
+                }
+            */                    
+            // read_from_file("z-1+1.obj",&object_list_ptr);
+            // read_from_file("abioia-1+1.obj",&object_list_ptr);
+            // read_from_file("triangles-1+1.obj",&object_list_ptr);
+            }
+        print_state();
+	glutMainLoop();
+
+	return 0;   
+}
