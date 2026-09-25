@@ -385,6 +385,114 @@ void fill_triangle_region(object3d *optr,
         }
 }
 
+// Computes the barycentric weights (alpha, beta, gamma) of point (px,py)
+// with respect to triangle (ax,ay),(bx,by),(cx,cy).
+int barycentric_weights(double px, double py,
+                        double ax, double ay,
+                        double bx, double by,
+                        double cx, double cy,
+                        double *alpha, double *beta, double *gamma)
+{
+    double denom = (ax - cx) * (by - cy) - (bx - cx) * (ay - cy);
+
+    if (denom == 0.0) return 0;
+
+    *alpha = ((px - cx) * (by - cy) - (bx - cx) * (py - cy)) / denom;
+    *beta = ((ax - cx) * (py - cy) - (px - cx) * (ay - cy)) / denom;
+    *gamma = 1.0 - *alpha - *beta;
+
+    return 1;
+}
+
+// Draws one row at a height y.
+// For each pixel, computes barycentric weights against the triangle's
+// three vertices and uses them to get z, u, v.
+void fill_horizontal_segment_barycentric(object3d *optr, double y, double xa, double xb,
+                                          int ind0, int ind1, int ind2, int is_back_face)
+{
+    point3 *p0ptr, *p1ptr, *p2ptr;
+    double u0, v0, u1, v1, u2, v2;
+    double alpha, beta, gamma;
+    double x_left, x_right, pixel_distance, x, z, u, v;
+    unsigned char *colorv;
+    int step_count, i;
+
+    p0ptr = &(optr->vertex_table[ind0].proedcoord);
+    p1ptr = &(optr->vertex_table[ind1].proedcoord);
+    p2ptr = &(optr->vertex_table[ind2].proedcoord);
+    u0 = optr->vertex_table[ind0].u;  v0 = optr->vertex_table[ind0].v;
+    u1 = optr->vertex_table[ind1].u;  v1 = optr->vertex_table[ind1].v;
+    u2 = optr->vertex_table[ind2].u;  v2 = optr->vertex_table[ind2].v;
+
+    x_left  = (xa <= xb) ? xa : xb;
+    x_right = (xa <= xb) ? xb : xa;
+
+    pixel_distance = 2.0 / (double)viewport_size;
+    step_count = (int)(fabs(x_right - x_left) / pixel_distance);
+    if (step_count == 0) step_count = 1;
+
+    if (is_back_face)
+        {
+        glColor3ub(255,0,0);
+        }
+    else if (!optr->has_texture)
+        {
+        glColor3ub(optr->rgb.r, optr->rgb.g, optr->rgb.b);
+        }
+
+    glBegin(GL_POINTS);
+    for (i = 0; i <= step_count; i++)
+        {
+        x = x_left + (x_right - x_left) * ((double)i / (double)step_count);
+
+        barycentric_weights(x, y, p0ptr->x, p0ptr->y, p1ptr->x, p1ptr->y,
+                            p2ptr->x, p2ptr->y, &alpha, &beta, &gamma);
+
+        z = alpha*p0ptr->z + beta*p1ptr->z + gamma*p2ptr->z;
+
+        if ((!is_back_face) && optr->has_texture)
+            {
+            u = alpha*u0 + beta*u1 + gamma*u2;
+            v = alpha*v0 + beta*v1 + gamma*v2;
+            colorv = texture_color(u, v);
+            glColor3ub(colorv[0], colorv[1], colorv[2]);
+            }
+        glVertex3f((float)x, (float)y, (float)z);
+        }
+    glEnd();
+}
+
+// Fills the interior of a triangle using scanlines.
+void fill_triangle_region_barycentric(object3d *optr,
+                                       int edge_a1, int edge_a2,
+                                       int edge_b1, int edge_b2,
+                                       int ind0, int ind1, int ind2,
+                                       double y_start, double y_end,
+                                       int is_back_face)
+{
+    double y;
+    double xa, za, ua, va;
+    double xb, zb, ub, vb;
+    double pixel_distance;
+    int step_count, i;
+
+    if (y_start == y_end) return;
+
+    pixel_distance = 2.0 / (double)viewport_size;
+    step_count = (int)(fabs(y_start - y_end) / pixel_distance);
+    if (step_count == 0) step_count = 1;
+
+    for (i = 0; i <= step_count; i++)
+        {
+        y = y_start + (y_end - y_start) * ((double)i / (double)step_count);
+
+        point_on_edge_at_y(optr, edge_a1, edge_a2, y, &xa, &za, &ua, &va);
+        point_on_edge_at_y(optr, edge_b1, edge_b2, y, &xb, &zb, &ub, &vb);
+
+        fill_horizontal_segment_barycentric(optr, y, xa, xb, ind0, ind1, ind2, is_back_face);
+        }
+}
+
 /* fidx is the face index
 ** i1 if the face has more than 3 vertices there will be more than 1 triangle, 
 ** i1 indicates the ith triangle of the face:
@@ -486,15 +594,24 @@ void draw_triangle(object3d *optr, int fidx, int i1, int is_back_face)
         
     // In other case the triangle must be filled, fill the triangle drawing 
     // horizontal segments
-    
+
     // upper region, top->middle edge and top->bottom edge
-    fill_triangle_region(optr, top_index, middle_index, top_index, bottom_index,
-                        top_point_ptr->y, middle_point_ptr->y, is_back_face);
+    // fill_triangle_region(optr, top_index, middle_index, top_index, bottom_index,
+    //                    top_point_ptr->y, middle_point_ptr->y, is_back_face);
+
+    fill_triangle_region_barycentric(optr, top_index, middle_index, top_index, bottom_index,
+                                  top_index, middle_index, bottom_index,
+                                  top_point_ptr->y, middle_point_ptr->y, is_back_face);
 
     // lower region, middle->bottom edge and top->bottom edge
-    fill_triangle_region(optr, middle_index, bottom_index, top_index, bottom_index,
-                        middle_point_ptr->y, bottom_point_ptr->y, is_back_face);
+    // fill_triangle_region(optr, middle_index, bottom_index, top_index, bottom_index,
+    //                    middle_point_ptr->y, bottom_point_ptr->y, is_back_face);
+
     
+    fill_triangle_region_barycentric(optr, middle_index, bottom_index, top_index, bottom_index,
+                                  top_index, middle_index, bottom_index,
+                                  middle_point_ptr->y, bottom_point_ptr->y, is_back_face);
+
     return;
 }
 
