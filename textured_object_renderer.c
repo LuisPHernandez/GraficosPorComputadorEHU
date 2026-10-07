@@ -42,11 +42,18 @@ int parallel;
 char file_name_buffer[100];
 int draw_back_faces;
 
-
-// TODO  m = m1 * m2 
 // Multiply matrices m1 and m2 and store the product in matrix m. 
-void mxm(double *m, double*m1, double *m2)
+void mxm(double *m, double *m1, double *m2)
 {
+    int i, j, k;
+
+    for (i = 0; i < 4; i++)
+        for (j = 0; j < 4; j++)
+            {
+            m[i*4+j] = 0.0;
+            for (k = 0; k < 4; k++)
+                m[i*4+j] += m1[i*4+k] * m2[k*4+j];
+            }
 }
 
 
@@ -60,16 +67,27 @@ void apply_transformation_to_camera_right(double m[16])
 {
 }
 
-// TODO
 void apply_transformation_to_object_left(double m[16])
 {
+    mlist *new_ptr;
+
+    if (selected_ptr == 0) return;
+    new_ptr = (mlist *)malloc(sizeof(mlist));
+    mxm(new_ptr->m, m, selected_ptr->mptr->m); // T · M (global)
+    new_ptr->hptr = selected_ptr->mptr;
+    selected_ptr->mptr = new_ptr;
 }
 
-// TODO
 void apply_transformation_to_object_right(double m[16])
 {
-}
+    mlist *new_ptr;
 
+    if (selected_ptr == 0) return;
+    new_ptr = (mlist *)malloc(sizeof(mlist));
+    mxm(new_ptr->m, selected_ptr->mptr->m, m); // M · T (local)
+    new_ptr->hptr = selected_ptr->mptr;
+    selected_ptr->mptr = new_ptr;
+}
 
 unsigned char *texture_color(float u, float v)
 {
@@ -144,9 +162,19 @@ void mxv(double *res, double *m, double *v)
 // If the result's fourth component w is not 1, according to the matrix's fourth row, return its equivalent: x/w, y/w and z/w.
 void mxp(point3 *pptr, double m[16], point3 p)
 {
-    pptr->x = p.x;
-    pptr->y = p.y;
-    pptr->z = p.z;
+    double w;
+
+    pptr->x = m[0]*p.x + m[1]*p.y + m[2]*p.z + m[3];
+    pptr->y = m[4]*p.x + m[5]*p.y + m[6]*p.z + m[7];
+    pptr->z = m[8]*p.x + m[9]*p.y + m[10]*p.z + m[11];
+    w = m[12]*p.x + m[13]*p.y + m[14]*p.z + m[15];
+
+    if (w != 1.0 && w != 0.0)
+    {
+        pptr->x /= w;
+        pptr->y /= w;
+        pptr->z /= w;
+    }
 }
 
 
@@ -159,16 +187,15 @@ int i;
 // TODO get the vectors in camera system-
 for (i = 0; i<optr->num_vertices; i++) 
     { 
-    //TODO aldatu
     // get viewer coordinates
-    optr->vertex_table[i].camcoord.x= optr->vertex_table[i].coord.x;
-    optr->vertex_table[i].camcoord.y= optr->vertex_table[i].coord.y;
-    optr->vertex_table[i].camcoord.z= optr->vertex_table[i].coord.z;
+    mxp(&(optr->vertex_table[i].camcoord), optr->mptr->m, optr->vertex_table[i].coord);
+
     // TODO change
     // Get projected coordinates
     optr->vertex_table[i].proedcoord.x = optr->vertex_table[i].camcoord.x;
     optr->vertex_table[i].proedcoord.y = optr->vertex_table[i].camcoord.y;
     optr->vertex_table[i].proedcoord.z = optr->vertex_table[i].camcoord.z;
+
     // TODO change
     // get normal vector in camera coordinates
     optr->vertex_table[i].Ncam[0] = optr->vertex_table[i].N[0];
@@ -729,16 +756,14 @@ object3d *optr;
          }
        else
          {
-        /*
-         //printf("object matrix...\n");
          optr->mptr = (mlist *)malloc(sizeof(mlist));
-         for (i=0; i<16; i++) optr->mptr->m[i] =0;
+         for (i=0; i<16; i++) optr->mptr->m[i] = 0;
          optr->mptr->m[0] = 1.0;
          optr->mptr->m[5] = 1.0;
          optr->mptr->m[10] = 1.0;
          optr->mptr->m[15] = 1.0;
          optr->mptr->hptr = 0;
-         */
+
          //printf("the information goes to the object or camera list...\n");
          optr->hptr = *foptrptr;
          *foptrptr = optr;
@@ -761,22 +786,103 @@ object3d *optr;
      //printf("data read\n");
 }
 
+// Matrix that rotates 5 degrees around the x axis.
+// dir == 1 rotates +5 degrees, dir == 0 rotates -5 degrees.
+void rotate_x(double m[16], int dir)
+{
+    int i;
+    double c = cos(5.0 * 3.14159265358979 / 180.0);
+    double s = sin(5.0 * 3.14159265358979 / 180.0);
 
+    if (dir == 0) s = -s;
 
+    for (i = 0; i < 16; i++) m[i] = 0.0;
+    m[0] = 1.0;
+    m[5] = c; m[6] = -s;
+    m[9] = s; m[10] = c;
+    m[15] = 1.0;
+}
+
+// Matrix that rotates 5 degrees around the y axis.
+// dir == 1 rotates +5 degrees, dir == 0 rotates -5 degrees.
+void rotate_y(double m[16], int dir)
+{
+    int i;
+    double c = cos(5.0 * 3.14159265358979 / 180.0);
+    double s = sin(5.0 * 3.14159265358979 / 180.0);
+
+    if (dir == 0) s = -s;
+
+    for (i = 0; i < 16; i++) m[i] = 0.0;
+    m[0] = c; m[2] = s;
+    m[5] = 1.0;
+    m[8] = -s; m[10] = c;
+    m[15] = 1.0;
+}
+
+// Matrix that rotates 5 degrees around the z axis.
+// dir == 1 rotates +5 degrees, dir == 0 rotates -5 degrees.
+void rotate_z(double m[16], int dir)
+{
+    int i;
+    double c = cos(5.0 * 3.14159265358979 / 180.0);
+    double s = sin(5.0 * 3.14159265358979 / 180.0);
+
+    if (dir == 0) s = -s;
+
+    for (i = 0; i < 16; i++) m[i] = 0.0;
+    m[0] = c; m[1] = -s;
+    m[4] = s; m[5] = c;
+    m[10] = 1.0;
+    m[15] = 1.0;
+}
+
+// Matrix that translates 0.02 along an axis.
+// axis: 0=x, 1=y, 2=z
+// dir = 1 means right/up/in, dir = 0 means left/down/out
+void translate(double m[16], int axis, int dir)
+{
+    int i;
+    double d = 0.02;
+
+    if (dir == 0) d = -d;
+
+    for (i = 0; i < 16; i++) m[i] = 0.0;
+    m[0] = 1.0; m[5] = 1.0; m[10] = 1.0; m[15] = 1.0;
+    m[3 + 4*axis] = d; // m[3], m[7] or m[11] depending on axis
+}
+
+// Matrix that scales.
+// dir == 1, object grows by 5%, dir == 0, object shrinks by 5%.
+void scale(double m[16], int dir)
+{
+    int i;
+    double k = 1.05;
+
+    if (dir == 0) k = 1.0 / k;
+
+    for (i = 0; i < 16; i++) m[i] = 0.0;
+    m[0] = k; m[5] = k; m[10] = k;
+    m[15] = 1.0;
+}
 
 void x_transformation(int dir)
 {
 
-if (camera == 0)// I am transforming the object
+if (camera == 0) // I am transforming the object
     {
+    double T[16];
+
     if (transformation =='r')
         {
-        // rotate cos(5) = 0.99619469809174;  // cos(5)
+        rotate_x(T, dir);
         }
-      else
+    else
         {
-        // traslate: 0.02?
+        translate(T, 0, dir);
         }
+    if (local_transformation == 1) apply_transformation_to_object_right(T);
+    else apply_transformation_to_object_left(T);
     }
   else 
     if (camera == 1) // I am transforming the camera
@@ -799,21 +905,23 @@ if (camera == 0)// I am transforming the object
       }
 }
 
-
-
 void y_transformation(int dir)
 {
 
-if (camera == 0)// I am transforming the object
+if (camera == 0) // I am transforming the object
     {
+    double T[16];
+
     if (transformation =='r')
         {
-        // rotate cos(5) = 0.99619469809174;  // cos(5)
+        rotate_y(T, dir); 
         }
-      else
+    else
         {
-        // traslate: 0.02?
+        translate(T, 1, dir);
         }
+    if (local_transformation == 1) apply_transformation_to_object_right(T);
+    else apply_transformation_to_object_left(T);
     }
   else 
     if (camera == 1) // I am transforming the camera
@@ -836,21 +944,22 @@ if (camera == 0)// I am transforming the object
       }
 }
 
-
-
-
 void z_transformation(int dir)
 {
-if (camera == 0) // transformation to the object
+if (camera == 0) // I am transforming the object
     {
+    double T[16];
+    
     if (transformation =='r')
         {
-        // rotate cos(5) = 0.99619469809174;  // cos(5) 
+        rotate_z(T, dir);
         }
-      else
+    else
         {
-        // translate
+        translate(T, 2, dir);
         } 
+    if (local_transformation == 1) apply_transformation_to_object_right(T);
+    else apply_transformation_to_object_left(T);
     }
   else   // transformation to the camera
     if (camera == 1) 
@@ -865,9 +974,15 @@ if (camera == 0) // transformation to the object
       }
 }
 
-
 void undo()
 {
+    mlist *old_ptr;
+
+    if (selected_ptr == 0) return;
+    if (selected_ptr->mptr->hptr == 0) return;
+    old_ptr = selected_ptr->mptr;
+    selected_ptr->mptr = old_ptr->hptr;
+    free(old_ptr);
 }
 
 void point_camera_at_object()
@@ -1086,11 +1201,19 @@ switch(key)
 		if (camera == 2) 
 		    {// Increase the spotlight aperture
 		    }
-		  else 
+		else 
 		    {
 		    if (camera == 1)
 		        {// Increase the camera's viewing volume
 		        }
+                else
+                    { // Make object grow
+                    double S[16];
+
+                    scale(S, 1);
+                    if (local_transformation == 1) apply_transformation_to_object_right(S);
+                    else apply_transformation_to_object_left(S);
+                    }
 		    }
 		break;
 	case '-':
@@ -1101,6 +1224,14 @@ switch(key)
 		    {
 		    if (camera == 1)
 		        {// Decrease the camera's viewing volume
+		        }
+                else
+		        { // Make object shrink
+		        double S[16];
+
+		        scale(S, 0);
+		        if (local_transformation == 1) apply_transformation_to_object_right(S);
+		        else apply_transformation_to_object_left(S);
 		        }
 		    }
 		break;
@@ -1180,9 +1311,9 @@ int retval,i;
         //glLoadIdentity();
         //glOrtho(-1.0, 1.0, -1.0, 1.0, 1.0, -1.0);
         //glMatrixMode(GL_MODELVIEW);
-        draw_all = 0;
-        lines_only =0;
-        objects = 0;
+        draw_all = 1;
+        lines_only = 0;
+        objects = 1;
         camera = 0;
         object_list_ptr = 0;
         selected_ptr = 0;
@@ -1200,35 +1331,31 @@ int retval,i;
         if (argc>1) read_from_file(argv[1],&object_list_ptr);
             else 
             {
-            // TODO erase messages and exit code!!
-            printf("Change this code section!!!! or run it with a file name containing an object\n");
-            printf("    change the code!!!! or run it with an object\n");
-            exit(0);
-            // TODO load some object[s] by default
-            /*
-            read_from_file("abioia-1+1.obj",&object_list_ptr);
+            // load some object[s] by default
+            
+            read_from_file("airplane.obj",&object_list_ptr);
             if (selected_ptr != 0) 
-                { //selected_ptr->mptr->m[3] = -1.0;
+                { selected_ptr->mptr->m[3] = -1.0;
                 }   
-            read_from_file("abioia-1+1.obj",&object_list_ptr);
+            read_from_file("airplane.obj",&object_list_ptr);
             if (selected_ptr != 0) 
-                { //selected_ptr->mptr->m[3] = 1.0;
+                { selected_ptr->mptr->m[3] = 1.0;
                 }   
-            read_from_file("abioia-1+1.obj",&object_list_ptr);
+            read_from_file("airplane.obj",&object_list_ptr);
             if (selected_ptr != 0) 
                 { 
-                //selected_ptr->mptr->m[7] = -0.4;
-                //selected_ptr->mptr->m[11] = 0.5;
+                selected_ptr->mptr->m[7] = -0.4;
+                selected_ptr->mptr->m[11] = 0.5;
                 }   
-            read_from_file("abioia-1+1.obj",&object_list_ptr);
+            read_from_file("airplane.obj",&object_list_ptr);
             if (selected_ptr != 0) 
-                { //selected_ptr->mptr->m[11] = -0.7;
+                { selected_ptr->mptr->m[11] = -0.7;
                 }        
-            read_from_file("abioia-1+1.obj",&object_list_ptr);
+            read_from_file("airplane.obj",&object_list_ptr);
             if (selected_ptr != 0) 
-                { //selected_ptr->mptr->m[7] = 0.7;
+                { selected_ptr->mptr->m[7] = 0.7;
                 }
-            */                    
+                             
             // read_from_file("z-1+1.obj",&object_list_ptr);
             // read_from_file("abioia-1+1.obj",&object_list_ptr);
             // read_from_file("triangles-1+1.obj",&object_list_ptr);
