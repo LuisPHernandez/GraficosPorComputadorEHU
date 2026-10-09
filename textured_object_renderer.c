@@ -985,6 +985,46 @@ void undo()
     free(old_ptr);
 }
 
+void delete_selected_object()
+{
+    object3d *optr, *prev_ptr;
+    mlist *matrix_ptr;
+    int i;
+
+    // if no object selected, return
+    if (selected_ptr == 0) return;
+    optr = selected_ptr;
+
+    // remove the object from the list of objects
+    if (object_list_ptr == optr) object_list_ptr = optr->hptr;
+      else
+        {
+        prev_ptr = object_list_ptr;
+        while (prev_ptr->hptr != optr) prev_ptr = prev_ptr->hptr;
+        prev_ptr->hptr = optr->hptr;
+        }
+
+    // select the next object on the list, if the deleted was the last, 
+    // select the first object
+    selected_ptr = optr->hptr;
+    if (selected_ptr == 0) selected_ptr = object_list_ptr;
+    face_index = 0;
+
+    // free each matrix in the stack
+    while (optr->mptr != 0)
+        {
+        matrix_ptr = optr->mptr;
+        optr->mptr = matrix_ptr->hptr;
+        free(matrix_ptr);
+        }
+
+    // free the tables and the object
+    for (i = 0; i < optr->num_faces; i++) free(optr->face_table[i].vertex_ind_table);
+    free(optr->face_table);
+    free(optr->vertex_table);
+    free(optr);
+}
+
 void point_camera_at_object()
 {
 }
@@ -1160,6 +1200,16 @@ switch(key)
                 break;
     case 'u':
                 undo();
+                break;
+    case 8:
+    case 127:
+                delete_selected_object();
+                // if the object list is now empty, clear the screen
+                if (object_list_ptr == 0)
+                {
+                    glClear( GL_DEPTH_BUFFER_BIT|GL_COLOR_BUFFER_BIT );
+                    glFlush();
+                }
                 break;
 	case 'p':
 		if (parallel == 1) 
