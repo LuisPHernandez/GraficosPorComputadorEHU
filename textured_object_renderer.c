@@ -41,6 +41,11 @@ int flatmode;
 int parallel;
 char file_name_buffer[100];
 int draw_back_faces;
+mlist *camera_mptr;
+double M_cam[16];
+double M_proj[16];
+double proj_left, proj_right, proj_bottom, proj_top;
+double proj_near, proj_far;
 
 // Multiply matrices m1 and m2 and store the product in matrix m. 
 void mxm(double *m, double *m1, double *m2)
@@ -155,8 +160,6 @@ void mxv(double *res, double *m, double *v)
 }
 
 
-
-// TODO  pptr = m * p 
 // Multiply point p by matrix m and store it in the point indicated by pptr. 
 // It assumes that the fourth component of point p is 1.
 // If the result's fourth component w is not 1, according to the matrix's fourth row, return its equivalent: x/w, y/w and z/w.
@@ -177,40 +180,119 @@ void mxp(point3 *pptr, double m[16], point3 p)
     }
 }
 
+// Build in m the camera to world matrix of a camera placed at E,
+// looking at at, with up as the vertical hint.
+void look_at(double m[16], double E[3], double at[3], double up[3])
+{
+    double Xc[3], Yc[3], Zc[3], len;
+    int i;
+
+    // Zc = (E - at) / |E - at|
+    for (i = 0; i < 3; i++) Zc[i] = E[i] - at[i];
+    len = sqrt(Zc[0]*Zc[0] + Zc[1]*Zc[1] + Zc[2]*Zc[2]);
+    for (i = 0; i < 3; i++) Zc[i] /= len;
+
+    // Xc = (up x Zc) / |up x Zc|
+    Xc[0] = up[1]*Zc[2] - up[2]*Zc[1];
+    Xc[1] = up[2]*Zc[0] - up[0]*Zc[2];
+    Xc[2] = up[0]*Zc[1] - up[1]*Zc[0];
+    len = sqrt(Xc[0]*Xc[0] + Xc[1]*Xc[1] + Xc[2]*Xc[2]);
+    for (i = 0; i < 3; i++) Xc[i] /= len;
+
+    // Yc = Zc x Xc
+    Yc[0] = Zc[1]*Xc[2] - Zc[2]*Xc[1];
+    Yc[1] = Zc[2]*Xc[0] - Zc[0]*Xc[2];
+    Yc[2] = Zc[0]*Xc[1] - Zc[1]*Xc[0];
+
+    // save the axes and the position
+    for (i = 0; i < 3; i++)
+        {
+        m[i*4+0] = Xc[i];
+        m[i*4+1] = Yc[i];
+        m[i*4+2] = Zc[i];
+        m[i*4+3] = E[i];
+        }
+    m[12] = 0.0; m[13] = 0.0; m[14] = 0.0; m[15] = 1.0;
+}
+
+// Build M_cam (reference system change) from the matrix at the head of camera_mptr.
+// The axes go from the columns to the rows, and the last column is -axis·E.
+void compute_camera_matrix()
+{
+    int i;
+
+    for (i = 0; i < 3; i++)
+        {
+        M_cam[i*4+0] = camera_mptr->m[0*4+i];
+        M_cam[i*4+1] = camera_mptr->m[1*4+i];
+        M_cam[i*4+2] = camera_mptr->m[2*4+i];
+        M_cam[i*4+3] = 
+            -(camera_mptr->m[0*4+i]*camera_mptr->m[3] + 
+              camera_mptr->m[1*4+i]*camera_mptr->m[7] + 
+              camera_mptr->m[2*4+i]*camera_mptr->m[11]);
+        }
+    M_cam[12] = 0.0; M_cam[13] = 0.0; M_cam[14] = 0.0; M_cam[15] = 1.0;
+}
+
+void compute_parallel_projection_matrix()
+{
+    int i;
+
+    for (i = 0; i < 16; i++) M_proj[i] = 0.0;
+    
+    M_proj[0] = 2 / (proj_right - proj_left);
+    M_proj[5] = 2 / (proj_top - proj_bottom);
+    M_proj[10] = 2 / (proj_far - proj_near);
+    M_proj[3] = - (proj_right + proj_left) / (proj_right - proj_left);
+    M_proj[7] = - (proj_top + proj_bottom) / (proj_top - proj_bottom);
+    M_proj[11] = (proj_far + proj_near) / (proj_far - proj_near);
+    M_proj[15] = 1.0;
+}
+
+void compute_perspective_projection_matrix()
+{
+    int i;
+
+    for (i = 0; i < 16; i++) M_proj[i] = 0.0;
+    
+    M_proj[0] = (2 * proj_near) / (proj_right - 1);
+    M_proj[5] = (2 * proj_near) / (proj_top - proj_bottom);
+}
 
 // TODO obtain the coordinates of the object's vertices and normal vectors in the camera reference system
 void obtain_camera_view(object3d *optr)
 {
-int i;
+    int i;
+    double M[16];
 
-// TODO  get point in the viewer coordinate system and project it
-// TODO get the vectors in camera system-
-for (i = 0; i<optr->num_vertices; i++) 
-    { 
-    // get viewer coordinates
-    mxp(&(optr->vertex_table[i].camcoord), optr->mptr->m, optr->vertex_table[i].coord);
+    // M = M_cam · M_obj
+    mxm(M, M_cam, optr->mptr->m);
 
-    // TODO change
-    // Get projected coordinates
-    optr->vertex_table[i].proedcoord.x = optr->vertex_table[i].camcoord.x;
-    optr->vertex_table[i].proedcoord.y = optr->vertex_table[i].camcoord.y;
-    optr->vertex_table[i].proedcoord.z = optr->vertex_table[i].camcoord.z;
+    // TODO  get point in the viewer coordinate system and project it
+    // TODO get the vectors in camera system-
+    for (i = 0; i<optr->num_vertices; i++) 
+        { 
+            // get viewer coordinates
+            mxp(&(optr->vertex_table[i].camcoord), M, optr->vertex_table[i].coord);
 
-    // TODO change
-    // get normal vector in camera coordinates
-    optr->vertex_table[i].Ncam[0] = optr->vertex_table[i].N[0];
-    optr->vertex_table[i].Ncam[1] = optr->vertex_table[i].N[1];
-    optr->vertex_table[i].Ncam[2] = optr->vertex_table[i].N[2];
-    }
-      
-// TODO get the face normal in the viewer coordinate system 
-for (i = 0; i<optr->num_faces; i++) 
-    {
-    // TODO change
-    optr->face_table[i].Ncam[0] = optr->face_table[i].N[0];
-    optr->face_table[i].Ncam[1] = optr->face_table[i].N[1];
-    optr->face_table[i].Ncam[2] = optr->face_table[i].N[2];
-    }
+            // Get projected coordinates
+            mxp(&(optr->vertex_table[i].proedcoord), M_proj, optr->vertex_table[i].camcoord);
+
+            // TODO change
+            // get normal vector in camera coordinates
+            optr->vertex_table[i].Ncam[0] = optr->vertex_table[i].N[0];
+            optr->vertex_table[i].Ncam[1] = optr->vertex_table[i].N[1];
+            optr->vertex_table[i].Ncam[2] = optr->vertex_table[i].N[2];
+        }
+        
+    // TODO get the face normal in the viewer coordinate system 
+    for (i = 0; i<optr->num_faces; i++) 
+        {
+        // TODO change
+        optr->face_table[i].Ncam[0] = optr->face_table[i].N[0];
+        optr->face_table[i].Ncam[1] = optr->face_table[i].N[1];
+        optr->face_table[i].Ncam[2] = optr->face_table[i].N[2];
+        }
 }
 
 
@@ -679,59 +761,64 @@ for (i = 1; i<(optr->face_table[ti].num_vertices-1); i++)  // draw as triangles:
 
 static void draw(void)
 {
-float u,v;
-int i,j;
-object3d *auxptr;
-double spotlight_direction[3];
+    float u,v;
+    int i,j;
+    object3d *auxptr;
+    double spotlight_direction[3];
 
 
-  // objects are required in order to draw
-  // cannot draw without objects
-if (object_list_ptr ==0) return;
+    // objects are required in order to draw
+    // cannot draw without objects
+    if (object_list_ptr ==0) return;
 
-// clear viewport...
-if (objects == 1) glClear( GL_DEPTH_BUFFER_BIT|GL_COLOR_BUFFER_BIT );
-    else 
-      {
-      if (draw_all == 0) glClear( GL_DEPTH_BUFFER_BIT|GL_COLOR_BUFFER_BIT );
-      }
-// TODO obtain the matrix that converts to the viewer or camera reference system
-
-// TODO update the lights' information in the camera view (both positions and directions)
-
-if (objects == 1)
-    {
-    if (draw_all == 1)
+    // clear viewport...
+    if (objects == 1) glClear( GL_DEPTH_BUFFER_BIT|GL_COLOR_BUFFER_BIT );
+        else 
         {
-        //printf("drawing objects\n");
-        for (auxptr =object_list_ptr; auxptr != 0; auxptr = auxptr->hptr)
+            if (draw_all == 0) glClear( GL_DEPTH_BUFFER_BIT|GL_COLOR_BUFFER_BIT );
+        }
+
+    // obtain the matrix that converts to the camera reference system
+    compute_camera_matrix();
+
+    // obtain the matrix that converts the camera's reference system to parallel projection
+    compute_parallel_projection_matrix();
+
+    // TODO update the lights' information in the camera view (both positions and directions)
+
+    if (objects == 1)
+        {
+        if (draw_all == 1)
+            {
+            //printf("drawing objects\n");
+            for (auxptr =object_list_ptr; auxptr != 0; auxptr = auxptr->hptr)
+                {
+                // TODO record how the camera sees the object in the object's own structure.
+                obtain_camera_view(auxptr);
+                //printf("I have the object in the camera view\n");
+                for (i =0; i < auxptr->num_faces; i++)
+                    {
+                    draw_polygon(auxptr,i);
+                    }
+                }
+            }
+        else
             {
             // TODO record how the camera sees the object in the object's own structure.
-            obtain_camera_view(auxptr);
-            //printf("I have the object in the camera view\n");
-            for (i =0; i < auxptr->num_faces; i++)
+            obtain_camera_view(selected_ptr);
+            for (i =0; i < selected_ptr->num_faces; i++)
                 {
-                draw_polygon(auxptr,i);
+                draw_polygon(selected_ptr,i);
                 }
             }
         }
-      else
+    else
         {
         // TODO record how the camera sees the object in the object's own structure.
         obtain_camera_view(selected_ptr);
-        for (i =0; i < selected_ptr->num_faces; i++)
-            {
-            draw_polygon(selected_ptr,i);
-            }
+        draw_polygon(selected_ptr,face_index);
         }
-    }
-  else
-    {
-    // TODO record how the camera sees the object in the object's own structure.
-    obtain_camera_view(selected_ptr);
-    draw_polygon(selected_ptr,face_index);
-    }
-glFlush();
+    glFlush();
 }
 
 void calculate_object_normals(object3d *optr)
@@ -1374,7 +1461,21 @@ int retval,i;
         flatmode = 0;
         parallel = 1;
         draw_back_faces = 1;
-        // TODO initialize the camera; it is initially located at (0,0,2.5)
+
+        // initialize the camera; it is initially located at (0,0,2.5)
+        {
+            double E[3]  = {2, 2, 2};
+            double at[3] = {0.0, 0.0, 0.0};
+            double up[3] = {0.0, 1.0, 0.0};
+
+            camera_mptr = (mlist *)malloc(sizeof(mlist));
+            look_at(camera_mptr->m, E, at, up);
+            camera_mptr->hptr = 0;
+            proj_left = -1.0; proj_right = 1.0;
+            proj_bottom = -1.0; proj_top = 1.0;
+            proj_near = 1.0; proj_far = 10.0;
+        }
+
         
         // TODO initialize the lights
         
