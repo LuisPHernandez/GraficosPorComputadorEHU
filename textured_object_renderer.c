@@ -255,8 +255,13 @@ void compute_perspective_projection_matrix()
 
     for (i = 0; i < 16; i++) M_proj[i] = 0.0;
     
-    M_proj[0] = (2 * proj_near) / (proj_right - 1);
+    M_proj[0] = (2 * proj_near) / (proj_right - proj_left);
+    M_proj[2] = (proj_right + proj_left) / (proj_right - proj_left);
     M_proj[5] = (2 * proj_near) / (proj_top - proj_bottom);
+    M_proj[6] = (proj_top + proj_bottom) / (proj_top - proj_bottom);
+    M_proj[10] = (proj_far + proj_near) / (proj_far - proj_near);
+    M_proj[11] = 2*(proj_far * proj_near) / (proj_far - proj_near);
+    M_proj[14] = -1;
 }
 
 // TODO obtain the coordinates of the object's vertices and normal vectors in the camera reference system
@@ -781,8 +786,10 @@ static void draw(void)
     // obtain the matrix that converts to the camera reference system
     compute_camera_matrix();
 
-    // obtain the matrix that converts the camera's reference system to parallel projection
-    compute_parallel_projection_matrix();
+    // obtain the matrix that converts the camera's reference system to the normalized cube
+    if (parallel == 1) compute_parallel_projection_matrix();
+      else compute_perspective_projection_matrix();
+
 
     // TODO update the lights' information in the camera view (both positions and directions)
 
@@ -1464,16 +1471,16 @@ int retval,i;
 
         // initialize the camera; it is initially located at (0,0,2.5)
         {
-            double E[3]  = {2, 2, 2};
+            double E[3]  = {1.5, 1.5, 1.5};
             double at[3] = {0.0, 0.0, 0.0};
             double up[3] = {0.0, 1.0, 0.0};
 
             camera_mptr = (mlist *)malloc(sizeof(mlist));
             look_at(camera_mptr->m, E, at, up);
             camera_mptr->hptr = 0;
-            proj_left = -1.0; proj_right = 1.0;
-            proj_bottom = -1.0; proj_top = 1.0;
-            proj_near = 1.0; proj_far = 10.0;
+            proj_left = -2.0; proj_right = 2.0;
+            proj_bottom = -2.0; proj_top = 2.0;
+            proj_near = 1.0; proj_far = 15.0;
         }
 
         
