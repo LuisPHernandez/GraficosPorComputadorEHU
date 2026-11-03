@@ -44,8 +44,10 @@ int draw_back_faces;
 mlist *camera_mptr;
 double M_cam[16];
 double M_proj[16];
-double proj_left, proj_right, proj_bottom, proj_top;
-double proj_near, proj_far;
+double proj_perspective_left, proj_perspective_right, proj_perspective_bottom, proj_perspective_top;
+double proj_perspective_near, proj_perspective_far;
+double proj_parallel_left, proj_parallel_right, proj_parallel_bottom, proj_parallel_top;
+double proj_parallel_near, proj_parallel_far;
 
 // Multiply matrices m1 and m2 and store the product in matrix m. 
 void mxm(double *m, double *m1, double *m2)
@@ -62,15 +64,26 @@ void mxm(double *m, double *m1, double *m2)
 }
 
 
-// TODO
-void apply_transformation_to_camera_left(double *m)
+void apply_transformation_to_camera_left(double m[16])
 {
+    mlist *new_ptr;
+
+    new_ptr = (mlist *)malloc(sizeof(mlist));
+    mxm(new_ptr->m, m, camera_mptr->m); // T · M (world axes)
+    new_ptr->hptr = camera_mptr;
+    camera_mptr = new_ptr;
 }
 
-// TODO
 void apply_transformation_to_camera_right(double m[16])
 {
+    mlist *new_ptr;
+
+    new_ptr = (mlist *)malloc(sizeof(mlist));
+    mxm(new_ptr->m, camera_mptr->m, m); // M · T (camera's own axes)
+    new_ptr->hptr = camera_mptr;
+    camera_mptr = new_ptr;
 }
+
 
 void apply_transformation_to_object_left(double m[16])
 {
@@ -215,21 +228,22 @@ void look_at(double m[16], double E[3], double at[3], double up[3])
     m[12] = 0.0; m[13] = 0.0; m[14] = 0.0; m[15] = 1.0;
 }
 
-// Build M_cam (reference system change) from the matrix at the head of camera_mptr.
+// Build M_cam (reference system change) from the matrix at the head of camera_mptr,
+// or from the selected object's matrix when we are in the object view.
 // The axes go from the columns to the rows, and the last column is -axis·E.
 void compute_camera_matrix()
 {
     int i;
+    double *c = camera_mptr->m;
+
+    if (object_view == 1 && selected_ptr != 0) c = selected_ptr->mptr->m;
 
     for (i = 0; i < 3; i++)
         {
-        M_cam[i*4+0] = camera_mptr->m[0*4+i];
-        M_cam[i*4+1] = camera_mptr->m[1*4+i];
-        M_cam[i*4+2] = camera_mptr->m[2*4+i];
-        M_cam[i*4+3] = 
-            -(camera_mptr->m[0*4+i]*camera_mptr->m[3] + 
-              camera_mptr->m[1*4+i]*camera_mptr->m[7] + 
-              camera_mptr->m[2*4+i]*camera_mptr->m[11]);
+        M_cam[i*4+0] = c[0*4+i];
+        M_cam[i*4+1] = c[1*4+i];
+        M_cam[i*4+2] = c[2*4+i];
+        M_cam[i*4+3] = -(c[0*4+i]*c[3] + c[1*4+i]*c[7] + c[2*4+i]*c[11]);
         }
     M_cam[12] = 0.0; M_cam[13] = 0.0; M_cam[14] = 0.0; M_cam[15] = 1.0;
 }
@@ -240,12 +254,12 @@ void compute_parallel_projection_matrix()
 
     for (i = 0; i < 16; i++) M_proj[i] = 0.0;
     
-    M_proj[0] = 2 / (proj_right - proj_left);
-    M_proj[5] = 2 / (proj_top - proj_bottom);
-    M_proj[10] = 2 / (proj_far - proj_near);
-    M_proj[3] = - (proj_right + proj_left) / (proj_right - proj_left);
-    M_proj[7] = - (proj_top + proj_bottom) / (proj_top - proj_bottom);
-    M_proj[11] = (proj_far + proj_near) / (proj_far - proj_near);
+    M_proj[0] = 2 / (proj_parallel_right - proj_parallel_left);
+    M_proj[5] = 2 / (proj_parallel_top - proj_parallel_bottom);
+    M_proj[10] = 2 / (proj_parallel_far - proj_parallel_near);
+    M_proj[3] = - (proj_parallel_right + proj_parallel_left) / (proj_parallel_right - proj_parallel_left);
+    M_proj[7] = - (proj_parallel_top + proj_parallel_bottom) / (proj_parallel_top - proj_parallel_bottom);
+    M_proj[11] = (proj_parallel_far + proj_parallel_near) / (proj_parallel_far - proj_parallel_near);
     M_proj[15] = 1.0;
 }
 
@@ -255,12 +269,12 @@ void compute_perspective_projection_matrix()
 
     for (i = 0; i < 16; i++) M_proj[i] = 0.0;
     
-    M_proj[0] = (2 * proj_near) / (proj_right - proj_left);
-    M_proj[2] = (proj_right + proj_left) / (proj_right - proj_left);
-    M_proj[5] = (2 * proj_near) / (proj_top - proj_bottom);
-    M_proj[6] = (proj_top + proj_bottom) / (proj_top - proj_bottom);
-    M_proj[10] = (proj_far + proj_near) / (proj_far - proj_near);
-    M_proj[11] = 2*(proj_far * proj_near) / (proj_far - proj_near);
+    M_proj[0] = (2 * proj_perspective_near) / (proj_perspective_right - proj_perspective_left);
+    M_proj[2] = (proj_perspective_right + proj_perspective_left) / (proj_perspective_right - proj_perspective_left);
+    M_proj[5] = (2 * proj_perspective_near) / (proj_perspective_top - proj_perspective_bottom);
+    M_proj[6] = (proj_perspective_top + proj_perspective_bottom) / (proj_perspective_top - proj_perspective_bottom);
+    M_proj[10] = (proj_perspective_far + proj_perspective_near) / (proj_perspective_far - proj_perspective_near);
+    M_proj[11] = 2*(proj_perspective_far * proj_perspective_near) / (proj_perspective_far - proj_perspective_near);
     M_proj[14] = -1;
 }
 
@@ -731,34 +745,34 @@ void draw_triangle(object3d *optr, int fidx, int i1, int is_back_face)
 
 void draw_polygon(object3d *optr, int ti)
 {
-int i, ind0, ind1, ind2;
-int is_back_face;
-double * camera_normal;
+    int i, ind0, ind1, ind2;
+    int is_back_face;
+    double * camera_normal;
 
-if (ti >= optr->num_faces) return;
-// I will calculate visibility using the first three vertices.
-ind0 = optr->face_table[ti].vertex_ind_table[0];
-ind1 = optr->face_table[ti].vertex_ind_table[1];
-ind2 = optr->face_table[ti].vertex_ind_table[2];
+    if (ti >= optr->num_faces) return;
+    // I will calculate visibility using the first three vertices.
+    ind0 = optr->face_table[ti].vertex_ind_table[0];
+    ind1 = optr->face_table[ti].vertex_ind_table[1];
+    ind2 = optr->face_table[ti].vertex_ind_table[2];
 
-// TODO decide whether it should be drawn: do not draw those outside the viewing volume
+    // TODO decide whether it should be drawn: do not draw those outside the viewing volume
 
-is_back_face = 0;
-// TODO back face?
-// is_back_face = ...
-if ((!draw_back_faces)&&is_back_face)
-    {
-    // Back culling...
-    return;
-    }
-if (optr->has_texture == 0) 
+    is_back_face = 0;
+    // TODO back face?
+    // is_back_face = ...
+    if ((!draw_back_faces)&&is_back_face)
         {
-        // TODO calculate the color of each vertex according to the lights and the orientation of the camera and object.
-        calculate_lighting(optr, ti);
+        // Back culling...
+        return;
         }
-// if it has reached this point, I must draw all its triangles
-for (i = 1; i<(optr->face_table[ti].num_vertices-1); i++)  // draw as triangles: two triangles with 4 vertices, 3 with five...
-    draw_triangle(optr, ti, i, is_back_face);
+    if (optr->has_texture == 0) 
+            {
+            // TODO calculate the color of each vertex according to the lights and the orientation of the camera and object.
+            calculate_lighting(optr, ti);
+            }
+    // if it has reached this point, I must draw all its triangles
+    for (i = 1; i<(optr->face_table[ti].num_vertices-1); i++)  // draw as triangles: two triangles with 4 vertices, 3 with five...
+        draw_triangle(optr, ti, i, is_back_face);
 }
 
 
@@ -800,6 +814,7 @@ static void draw(void)
             //printf("drawing objects\n");
             for (auxptr =object_list_ptr; auxptr != 0; auxptr = auxptr->hptr)
                 {
+                if (object_view == 1 && auxptr == selected_ptr) continue;
                 // TODO record how the camera sees the object in the object's own structure.
                 obtain_camera_view(auxptr);
                 //printf("I have the object in the camera view\n");
@@ -982,8 +997,11 @@ if (camera == 0) // I am transforming the object
     if (camera == 1) // I am transforming the camera
       {
       if (local_transformation == 1)// in flight mode, look left/right (rotation around y)
-        {
-        // TODO fly
+        {          
+            double T[16];
+
+            rotate_y(T, dir);
+            apply_transformation_to_camera_right(T);
         }
       else // analysis mode
         {
@@ -1022,7 +1040,10 @@ if (camera == 0) // I am transforming the object
       {
       if (local_transformation == 1)// in flight mode, look left/right (rotation around y)
         {
-        // TODO fly
+            double T[16];
+
+            rotate_x(T, dir);
+            apply_transformation_to_camera_right(T);
         }
       else // analysis mode
         {
@@ -1058,9 +1079,18 @@ if (camera == 0) // I am transforming the object
   else   // transformation to the camera
     if (camera == 1) 
       {
-      // in flight mode always move the camera forward or backward.
-      // in analysis mode, to translate, move closer to the object (without passing it!! control the distance) or move away
-      // rotation in analysis mode (roll)
+            if (local_transformation == 1) // in flight mode always move the camera forward or backward
+        {
+            double T[16];
+
+            translate(T, 2, 1 - dir);
+            apply_transformation_to_camera_right(T);
+        }
+      else // analysis mode
+        {
+        // in analysis mode, to translate, move closer to the object (without passing it!! control the distance) or move away
+        // rotation in analysis mode (roll)
+       }
       }
     else   // transforming the lights
       {
@@ -1071,6 +1101,15 @@ if (camera == 0) // I am transforming the object
 void undo()
 {
     mlist *old_ptr;
+
+    if (camera == 1) // undo the last camera transformation
+        {
+        if (camera_mptr->hptr == 0) return;   // keep the initial camera
+        old_ptr = camera_mptr;
+        camera_mptr = old_ptr->hptr;
+        free(old_ptr);
+        return;
+        }
 
     if (selected_ptr == 0) return;
     if (selected_ptr->mptr->hptr == 0) return;
@@ -1471,16 +1510,20 @@ int retval,i;
 
         // initialize the camera; it is initially located at (0,0,2.5)
         {
-            double E[3]  = {1.5, 1.5, 1.5};
+            double E[3]  = {2, 2, 2};
             double at[3] = {0.0, 0.0, 0.0};
             double up[3] = {0.0, 1.0, 0.0};
 
             camera_mptr = (mlist *)malloc(sizeof(mlist));
             look_at(camera_mptr->m, E, at, up);
             camera_mptr->hptr = 0;
-            proj_left = -2.0; proj_right = 2.0;
-            proj_bottom = -2.0; proj_top = 2.0;
-            proj_near = 1.0; proj_far = 15.0;
+            proj_perspective_left = -0.1; proj_perspective_right = 0.1;
+            proj_perspective_bottom = -0.1; proj_perspective_top = 0.1;
+            proj_perspective_near = 0.1; proj_perspective_far = 15.0;
+
+            proj_parallel_left = -1.0; proj_parallel_right = 1.0;
+            proj_parallel_bottom = -1.0; proj_parallel_top = 1.0;
+            proj_parallel_near = 0.0; proj_parallel_far = 15.0;
         }
 
         
