@@ -162,14 +162,13 @@ for (i = 0;i<4;i++)
 }
 
 
-// TODO  res = m * v 
 // Multiply vector v by matrix m and store it in the vector indicated by the res pointer. 
 // It assumes that the fourth component of vector v and result res is 0.
 void mxv(double *res, double *m, double *v)
 {
-    res[0] = v[0];
-    res[1] = v[1];
-    res[2] = v[2];
+    res[0] = m[0]*v[0] + m[1]*v[1] + m[2]*v[2];
+    res[1] = m[4]*v[0] + m[5]*v[1] + m[6]*v[2];
+    res[2] = m[8]*v[0] + m[9]*v[1] + m[10]*v[2];
 }
 
 
@@ -304,13 +303,10 @@ void obtain_camera_view(object3d *optr)
             optr->vertex_table[i].Ncam[2] = optr->vertex_table[i].N[2];
         }
         
-    // TODO get the face normal in the viewer coordinate system 
+    // get the face normal in the viewer coordinate system 
     for (i = 0; i<optr->num_faces; i++) 
         {
-        // TODO change
-        optr->face_table[i].Ncam[0] = optr->face_table[i].N[0];
-        optr->face_table[i].Ncam[1] = optr->face_table[i].N[1];
-        optr->face_table[i].Ncam[2] = optr->face_table[i].N[2];
+            mxv(optr->face_table[i].Ncam, M, optr->face_table[i].N);
         }
 }
 
@@ -718,7 +714,7 @@ void draw_triangle(object3d *optr, int fidx, int i1, int is_back_face)
             // edge 2-3
         draw_edge(optr,middle_index,bottom_index, is_back_face);
     // if the user wants only the limits of the triangles (only edges) the work is done.
-    if (lines_only == 1) return; 
+    if (lines_only == 1 || is_back_face) return; 
         
     // In other case the triangle must be filled, fill the triangle drawing 
     // horizontal segments
@@ -743,6 +739,44 @@ void draw_triangle(object3d *optr, int fidx, int i1, int is_back_face)
     return;
 }
 
+// Draw the normal of a face from its center.
+// Both ends are computed in camera coordinates.
+void draw_face_normal(object3d *optr, int ti)
+{
+    int i, n, ind;
+    double k = 0.1; // length of the spike
+    double *N = optr->face_table[ti].Ncam;
+    point3 start, end, pstart, pend;
+
+    // start: the center of the face, the average of its vertices
+    n = optr->face_table[ti].num_vertices;
+    start.x = 0.0; start.y = 0.0; start.z = 0.0;
+    for (i = 0; i < n; i++)
+        {
+        ind = optr->face_table[ti].vertex_ind_table[i];
+        start.x += optr->vertex_table[ind].camcoord.x;
+        start.y += optr->vertex_table[ind].camcoord.y;
+        start.z += optr->vertex_table[ind].camcoord.z;
+        }
+    start.x /= n; start.y /= n; start.z /= n;
+
+    // end: move k units from the center along the normal
+    end.x = start.x + k*N[0];
+    end.y = start.y + k*N[1];
+    end.z = start.z + k*N[2];
+
+    // project both ends
+    mxp(&pstart, M_proj, start);
+    mxp(&pend, M_proj, end);
+
+    // OpenGL draws the segment between them
+    glColor3ub(255, 255, 0); // yellow
+    glBegin(GL_LINES);
+    glVertex3f(pstart.x, pstart.y, pstart.z);
+    glVertex3f(pend.x, pend.y, pend.z);
+    glEnd();
+}
+
 void draw_polygon(object3d *optr, int ti)
 {
     int i, ind0, ind1, ind2;
@@ -757,9 +791,17 @@ void draw_polygon(object3d *optr, int ti)
 
     // TODO decide whether it should be drawn: do not draw those outside the viewing volume
 
-    is_back_face = 0;
-    // TODO back face?
-    // is_back_face = ...
+    // back face test in camera coordinates, the face is visible if Ncam · V > 0,
+    // where V goes from the face towards the observer
+    camera_normal = optr->face_table[ti].Ncam;
+    if (parallel == 1) { 
+        is_back_face = (camera_normal[2] <= 0.0);
+    }
+    else {
+        point3 *p = &(optr->vertex_table[ind0].camcoord);
+        is_back_face = (-(camera_normal[0]*p->x + camera_normal[1]*p->y + camera_normal[2]*p->z) <= 0.0);
+    }
+
     if ((!draw_back_faces)&&is_back_face)
         {
         // Back culling...
@@ -773,6 +815,8 @@ void draw_polygon(object3d *optr, int ti)
     // if it has reached this point, I must draw all its triangles
     for (i = 1; i<(optr->face_table[ti].num_vertices-1); i++)  // draw as triangles: two triangles with 4 vertices, 3 with five...
         draw_triangle(optr, ti, i, is_back_face);
+
+    if (draw_normals == 1) draw_face_normal(optr, ti);
 }
 
 
@@ -843,10 +887,45 @@ static void draw(void)
     glFlush();
 }
 
+// Compute the normal of each face from its first three vertices, in the object's own coordinates.
+// N = (P1 - P0) x (P2 - P0).
 void calculate_object_normals(object3d *optr)
 {
-}
+    int i, ind0, ind1, ind2;
+    double a[3], b[3], len;
+    double *N;
+    point3 *p0, *p1, *p2;
 
+    for (i = 0; i < optr->num_faces; i++)
+        {
+        // the first three vertices of the face
+        ind0 = optr->face_table[i].vertex_ind_table[0];
+        ind1 = optr->face_table[i].vertex_ind_table[1];
+        ind2 = optr->face_table[i].vertex_ind_table[2];
+        p0 = &(optr->vertex_table[ind0].coord);
+        p1 = &(optr->vertex_table[ind1].coord);
+        p2 = &(optr->vertex_table[ind2].coord);
+
+        // two edges starting at P0
+        a[0] = p1->x - p0->x;  a[1] = p1->y - p0->y;  a[2] = p1->z - p0->z;
+        b[0] = p2->x - p0->x;  b[1] = p2->y - p0->y;  b[2] = p2->z - p0->z;
+
+        // N = a x b
+        N = optr->face_table[i].N;
+        N[0] = a[1]*b[2] - a[2]*b[1];
+        N[1] = a[2]*b[0] - a[0]*b[2];
+        N[2] = a[0]*b[1] - a[1]*b[0];
+
+        // make it length 1
+        len = sqrt(N[0]*N[0] + N[1]*N[1] + N[2]*N[2]);
+        if (len > 0.0)
+            {
+            N[0] /= len;
+            N[1] /= len;
+            N[2] /= len;
+            }
+        }
+}
 
 void read_from_file(char *file_name, object3d **foptrptr)
 {
