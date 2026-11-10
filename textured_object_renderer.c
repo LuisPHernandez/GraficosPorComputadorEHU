@@ -795,7 +795,7 @@ void draw_polygon(object3d *optr, int ti)
     // where V goes from the face towards the observer
     camera_normal = optr->face_table[ti].Ncam;
     if (parallel == 1) { 
-        is_back_face = (camera_normal[2] <= 0.0);
+        is_back_face = (camera_normal[2] < 0.0);
     }
     else {
         point3 *p = &(optr->vertex_table[ind0].camcoord);
@@ -1040,6 +1040,16 @@ void translate(double m[16], int axis, int dir)
     m[3 + 4*axis] = d; // m[3], m[7] or m[11] depending on axis
 }
 
+// Build in m the matrix that translates by (dx, dy, dz).
+void translate_by(double m[16], double dx, double dy, double dz)
+{
+    int i;
+
+    for (i = 0; i < 16; i++) m[i] = 0.0;
+    m[0] = 1.0; m[5] = 1.0; m[10] = 1.0; m[15] = 1.0;
+    m[3] = dx; m[7] = dy; m[11] = dz;
+}
+
 // Matrix that scales.
 // dir == 1, object grows by 5%, dir == 0, object shrinks by 5%.
 void scale(double m[16], int dir)
@@ -1053,6 +1063,28 @@ void scale(double m[16], int dir)
     m[0] = k; m[5] = k; m[10] = k;
     m[15] = 1.0;
 }
+
+// Orbit the camera around the selected object (analysis mode).
+// In camera coordinates the object is at (0, 0, -d), so bring it to the origin,
+// rotate with R, and take it back.
+void orbit_camera(double R[16])
+{
+    double d, dx, dy, dz;
+    double T1[16], T2[16], A[16], O[16];
+
+    // d: distance from the camera to the object
+    dx = selected_ptr->mptr->m[3]  - camera_mptr->m[3];
+    dy = selected_ptr->mptr->m[7]  - camera_mptr->m[7];
+    dz = selected_ptr->mptr->m[11] - camera_mptr->m[11];
+    d = sqrt(dx*dx + dy*dy + dz*dz);
+
+    translate_by(T1, 0.0, 0.0, -d);
+    translate_by(T2, 0.0, 0.0, d);
+    mxm(A, R, T2);      // A = R · T(0,0,d)
+    mxm(O, T1, A);      // O = T(0,0,-d) · R · T(0,0,d)
+    apply_transformation_to_camera_right(O);
+}
+
 
 void x_transformation(int dir)
 {
@@ -1086,8 +1118,13 @@ if (camera == 0) // I am transforming the object
         {
         if (selected_ptr !=0)
             {
-             // analyze the selected object from farther right or left (by rotating!)
-             }
+                // analyze the selected object from farther right or left (by rotating!)
+                double R[16];
+
+                rotate_y(R, dir);
+                orbit_camera(R);
+            }
+
         }
       }
     else   // transforming the lights
@@ -1128,8 +1165,13 @@ if (camera == 0) // I am transforming the object
         {
         if (selected_ptr !=0)
             {
-             // analyze the selected object from above or below (by rotating!)
-             }
+                // analyze the selected object from above or below (by rotating!)
+                double R[16];
+
+                rotate_x(R, dir);
+                orbit_camera(R);
+            }
+
         }
       }
     else   // transforming the lights
@@ -1165,11 +1207,40 @@ if (camera == 0) // I am transforming the object
             translate(T, 2, 1 - dir);
             apply_transformation_to_camera_right(T);
         }
-      else // analysis mode
+        else // analysis mode
         {
-        // in analysis mode, to translate, move closer to the object (without passing it!! control the distance) or move away
-        // rotation in analysis mode (roll)
-       }
+        if (selected_ptr != 0)
+            {
+            double T[16];
+
+            if (transformation == 'r')
+                {
+                // rotation in analysis mode (roll): around the camera's own z axis.
+                // That axis is the line of sight, which passes through the object, so it stays centred
+                rotate_z(T, dir);
+                apply_transformation_to_camera_right(T);
+                }
+            else
+                {
+                // move closer to the object or away from it, without passing it
+                double d, dx, dy, dz;
+                double step = 0.1;           // distance moved per key press
+                double min_distance = 0.5;   // never get closer than this to the object
+
+                dx = selected_ptr->mptr->m[3]  - camera_mptr->m[3];
+                dy = selected_ptr->mptr->m[7]  - camera_mptr->m[7];
+                dz = selected_ptr->mptr->m[11] - camera_mptr->m[11];
+                d = sqrt(dx*dx + dy*dy + dz*dz);
+
+                if (dir == 1 && d - step < min_distance) return;   // too close
+
+                // forward is the camera's -z
+                if (dir == 1) translate_by(T, 0.0, 0.0, -step);
+                  else translate_by(T, 0.0, 0.0, step);
+                apply_transformation_to_camera_right(T);
+                }
+            }
+        }
       }
     else   // transforming the lights
       {
@@ -1237,10 +1308,66 @@ void delete_selected_object()
     free(optr);
 }
 
+// Aim the camera at the selected object without moving it.
+// E stays where it is, at is the object's position, and the current Yc is used as up.
 void point_camera_at_object()
 {
+    double E[3], at[3], up[3], dir[3], cross[3];
+    mlist *new_ptr;
+
+    if (selected_ptr == 0) return;
+
+    // current camera position and vertical Yc
+    E[0]  = camera_mptr->m[3];  E[1]  = camera_mptr->m[7];  E[2]  = camera_mptr->m[11];
+    up[0] = camera_mptr->m[1];  up[1] = camera_mptr->m[5];  up[2] = camera_mptr->m[9];
+
+    // object position
+    at[0] = selected_ptr->mptr->m[3];
+    at[1] = selected_ptr->mptr->m[7];
+    at[2] = selected_ptr->mptr->m[11];
+
+    // if the camera is exactly on the object
+    if (E[0] == at[0] && E[1] == at[1] && E[2] == at[2]) return;
+
+    // if up is parallel to the new viewing direction, look_at cannot build Xc,
+    // use the world's vertical instead, or the world's -z if that is parallel too
+    dir[0] = at[0] - E[0];  dir[1] = at[1] - E[1];  dir[2] = at[2] - E[2];
+    cross[0] = up[1]*dir[2] - up[2]*dir[1];
+    cross[1] = up[2]*dir[0] - up[0]*dir[2];
+    cross[2] = up[0]*dir[1] - up[1]*dir[0];
+    // 1e-12 since floating point operations are not exact
+    if (cross[0]*cross[0] + cross[1]*cross[1] + cross[2]*cross[2] < 1e-12)
+        {
+        up[0] = 0.0; up[1] = 1.0; up[2] = 0.0;
+        if (dir[0] == 0.0 && dir[2] == 0.0) { up[1] = 0.0; up[2] = -1.0; }
+        }
+
+    // new camera on top of the stack
+    new_ptr = (mlist *)malloc(sizeof(mlist));
+    look_at(new_ptr->m, E, at, up);
+    new_ptr->hptr = camera_mptr;
+    camera_mptr = new_ptr;
 }
 
+// Widen (dir == 1) or narrow (dir == 0) the window of the active projection by 10%.
+// A wider window means the camera sees more of the scene, so everything looks smaller.
+void scale_view_volume(int dir)
+{
+    double k = 1.1;
+
+    if (dir == 0) k = 1.0 / k;
+
+    if (parallel == 1)
+        {
+        proj_parallel_left *= k;   proj_parallel_right *= k;
+        proj_parallel_bottom *= k; proj_parallel_top *= k;
+        }
+    else
+        {
+        proj_perspective_left *= k;   proj_perspective_right *= k;
+        proj_perspective_bottom *= k; proj_perspective_top *= k;
+        }
+}
 
 void print_state()
 {
@@ -1467,6 +1594,7 @@ switch(key)
 		    {
 		    if (camera == 1)
 		        {// Increase the camera's viewing volume
+                    scale_view_volume(1);
 		        }
                 else
                     { // Make object grow
@@ -1486,6 +1614,7 @@ switch(key)
 		    {
 		    if (camera == 1)
 		        {// Decrease the camera's viewing volume
+                    scale_view_volume(0);
 		        }
                 else
 		        { // Make object shrink
