@@ -779,9 +779,11 @@ void draw_face_normal(object3d *optr, int ti)
 
 void draw_polygon(object3d *optr, int ti)
 {
-    int i, ind0, ind1, ind2;
-    int is_back_face;
+    int i, ind0, ind1, ind2, ind, n;
+    point3 *p;
+    int is_back_face, above, below, left, right, too_close, too_far;
     double * camera_normal;
+    double D, top_limit, bottom_limit, right_limit, left_limit, near_limit, far_limit;
 
     if (ti >= optr->num_faces) return;
     // I will calculate visibility using the first three vertices.
@@ -789,7 +791,41 @@ void draw_polygon(object3d *optr, int ti)
     ind1 = optr->face_table[ti].vertex_ind_table[1];
     ind2 = optr->face_table[ti].vertex_ind_table[2];
 
-    // TODO decide whether it should be drawn: do not draw those outside the viewing volume
+    // decide whether it should be drawn: do not draw those outside the viewing volume
+    above = 0; below = 0; right = 0; left = 0; too_far = 0; too_close = 0;
+    n = optr->face_table[ti].num_vertices;
+    for (i = 0; i < n; i++)
+    {
+        ind = optr->face_table[ti].vertex_ind_table[i];
+        p = &(optr->vertex_table[ind].camcoord);          // a vertex in camera coordinates
+        D = -(p->z);
+
+        if (parallel == 1)
+        {
+            top_limit = proj_parallel_top; bottom_limit = proj_parallel_bottom;
+            right_limit = proj_parallel_right; left_limit = proj_parallel_left;
+            near_limit = proj_parallel_near; far_limit = proj_parallel_far;
+        } else
+        {
+            top_limit = (D*proj_perspective_top)/proj_perspective_near;
+            bottom_limit = (D*proj_perspective_bottom)/proj_perspective_near;
+            left_limit = (D*proj_perspective_left)/proj_perspective_near;
+            right_limit = (D*proj_perspective_right)/proj_perspective_near;
+            near_limit = proj_perspective_near; far_limit = proj_perspective_far;
+
+            // a vertex closer than the near plane breaks the division by w
+            if (D < near_limit) return;
+        }
+
+        if (D > far_limit) ++too_far;
+        if (D < near_limit) ++too_close;
+        if (p->y > top_limit) ++above;
+        if (p->y < bottom_limit) ++below;
+        if (p->x > right_limit) ++right;
+        if (p->x < left_limit) ++left;
+    }
+
+    if (above == n || below == n || left == n || right == n || too_close == n || too_far == n) return;
 
     // back face test in camera coordinates, the face is visible if Ncam · V > 0,
     // where V goes from the face towards the observer
