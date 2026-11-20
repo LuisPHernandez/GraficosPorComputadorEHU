@@ -16,7 +16,8 @@
 #include <math.h>
 //#include "load-triangle.h"
 #include "obj.h"
-
+#include <stdlib.h>
+#include <time.h>
 
 // texture information
 // texture information
@@ -48,6 +49,12 @@ double proj_perspective_left, proj_perspective_right, proj_perspective_bottom, p
 double proj_perspective_near, proj_perspective_far;
 double proj_parallel_left, proj_parallel_right, proj_parallel_bottom, proj_parallel_top;
 double proj_parallel_near, proj_parallel_far;
+color3 Ia;
+#define MAX_MATERIALS 32
+material material_table[MAX_MATERIALS];   // materials read from materials.txt
+int num_materials;                        // how many of them were read
+#define NUM_LIGHTS 4
+light lights[NUM_LIGHTS];   // 0: sun, 1: bulb, 2: the object's spotlight, 3: the camera's spotlight
 
 // Multiply matrices m1 and m2 and store the product in matrix m. 
 void mxm(double *m, double *m1, double *m2)
@@ -320,13 +327,63 @@ void obtain_table(double* M)
 {
 }
 
-
+// Compute the colour seen on face ti, from the object's material and the lights,
+// and store it in face_table[ti].rgb
 void calculate_lighting(object3d *optr, int ti)
 {
+    double r, g, b, NL, len;
+    double *N = optr->face_table[ti].Ncam;
+    double L[3];
+    int i;
+
+    // ambient light: I = Ka · Ia, for each colour channel
+    r = optr->ka.r * Ia.r;
+    g = optr->ka.g * Ia.g;
+    b = optr->ka.b * Ia.b;
+
+    // the normal's length is 1 unless the object was scaled
+    len = sqrt(N[0]*N[0] + N[1]*N[1] + N[2]*N[2]);
+    if (len == 0.0) len = 1.0;
+
+    // each light that is on adds its diffuse term: Kd · Il · (N · L)
+    for (i = 0; i < NUM_LIGHTS; i++)
+        {
+        if (lights[i].onoff == 0) continue;
+
+        if (lights[i].type == 0)   // sun: L is the same for every face, opposite to where the light travels
+            {
+            L[0] = -lights[i].camdir[0];
+            L[1] = -lights[i].camdir[1];
+            L[2] = -lights[i].camdir[2];
+            }
+        else continue;             // TODO bulb and spotlight
+
+        NL = (N[0]*L[0] + N[1]*L[1] + N[2]*L[2]) / len;
+        if (NL > 0.0)              // faces looking away from the light get none of it
+            {
+            r += optr->kd.r * lights[i].I.r * NL;
+            g += optr->kd.g * lights[i].I.g * NL;
+            b += optr->kd.b * lights[i].I.b * NL;
+            }
+        }
+
+    // apply it to the object's true colour
+    r *= optr->rgb.r;
+    g *= optr->rgb.g;
+    b *= optr->rgb.b;
+        
+    // with several lights the sum can go over 255
+    if (r > 255.0) r = 255.0;
+    if (g > 255.0) g = 255.0;
+    if (b > 255.0) b = 255.0;
+
+    optr->face_table[ti].rgb[0] = (unsigned char) r;
+    optr->face_table[ti].rgb[1] = (unsigned char) g;
+    optr->face_table[ti].rgb[2] = (unsigned char) b;
 }
 
 
-void draw_edge(object3d *optr, int ind1, int ind2, int is_back_face)
+void draw_edge(object3d *optr, int ind1, int ind2, int is_back_face, unsigned char *colour)
 {
     unsigned char *colorv;
     point3 *p1ptr, *p2ptr;
@@ -358,8 +415,8 @@ void draw_edge(object3d *optr, int ind1, int ind2, int is_back_face)
             }
         else
             {  
-            // if the object does not have any texture use the colour of the object.          
-            glColor3ub(optr->rgb.r,optr->rgb.g,optr->rgb.b);
+            // if the object does not have any texture use the colour of the object (already affected by the lights).          
+            glColor3ub(colour[0], colour[1], colour[2]);
             }
         }
 
@@ -532,7 +589,8 @@ int barycentric_weights(double px, double py,
 // For each pixel, computes barycentric weights against the triangle's
 // three vertices and uses them to get z, u, v.
 void fill_horizontal_segment_barycentric(object3d *optr, double y, double xa, double xb,
-                                          int ind0, int ind1, int ind2, int is_back_face)
+                                          int ind0, int ind1, int ind2, int is_back_face,
+                                          unsigned char *colour)
 {
     point3 *p0ptr, *p1ptr, *p2ptr;
     double u0, v0, u1, v1, u2, v2;
@@ -561,7 +619,7 @@ void fill_horizontal_segment_barycentric(object3d *optr, double y, double xa, do
         }
     else if (!optr->has_texture)
         {
-        glColor3ub(optr->rgb.r, optr->rgb.g, optr->rgb.b);
+            glColor3ub(colour[0], colour[1], colour[2]);
         }
 
     glBegin(GL_POINTS);
@@ -592,7 +650,7 @@ void fill_triangle_region_barycentric(object3d *optr,
                                        int edge_b1, int edge_b2,
                                        int ind0, int ind1, int ind2,
                                        double y_start, double y_end,
-                                       int is_back_face)
+                                       int is_back_face, unsigned char *colour)
 {
     double y;
     double xa, za, ua, va;
@@ -613,7 +671,7 @@ void fill_triangle_region_barycentric(object3d *optr,
         point_on_edge_at_y(optr, edge_a1, edge_a2, y, &xa, &za, &ua, &va);
         point_on_edge_at_y(optr, edge_b1, edge_b2, y, &xb, &zb, &ub, &vb);
 
-        fill_horizontal_segment_barycentric(optr, y, xa, xb, ind0, ind1, ind2, is_back_face);
+        fill_horizontal_segment_barycentric(optr, y, xa, xb, ind0, ind1, ind2, is_back_face, colour);
         }
 }
 
@@ -645,8 +703,8 @@ void draw_triangle(object3d *optr, int fidx, int i1, int is_back_face)
     double *camera_normal;
     double transformation,second_transformation;
     float x1,x2, y1;
-    unsigned char r,g,b;
-    unsigned char *colorv;
+    unsigned char *colour = optr->face_table[fidx].rgb;
+
 
     // obtain the triangle's three vertices
     ind0 = optr->face_table[fidx].vertex_ind_table[0];
@@ -692,27 +750,20 @@ void draw_triangle(object3d *optr, int fidx, int i1, int is_back_face)
     middle_point_ptr = &(optr->vertex_table[middle_index].proedcoord);
     bottom_point_ptr = &(optr->vertex_table[bottom_index].proedcoord);
 
-        // take the colour of the object
-        r = optr->rgb.r;  // from double to unsigned char!
-        g = optr->rgb.g;  // from double to unsigned char!
-        b = optr->rgb.b;  // from double to unsigned char!
-        // set or change the colour that will be used to draw
-        glColor3ub(r,g,b);
-
         // draw the 3 vertices
         glBegin( GL_POINTS ); 
-        glColor3ub(255,255,255); // the vertices are drawn with white colour
+        glColor3ub(colour[0],colour[1],colour[2]); // the vertices are drawn with white colour
         glVertex3f(top_point_ptr->x, top_point_ptr->y, top_point_ptr->z );
         glVertex3f(middle_point_ptr->x, middle_point_ptr->y, middle_point_ptr->z );
         glVertex3f(bottom_point_ptr->x, bottom_point_ptr->y, bottom_point_ptr->z );
         glEnd(); 
             
             // edge 1-2
-        draw_edge(optr,top_index,bottom_index, is_back_face);
+        draw_edge(optr,top_index,bottom_index, is_back_face, colour);
             // edge 1-3
-        draw_edge(optr,top_index,middle_index, is_back_face);
+        draw_edge(optr,top_index,middle_index, is_back_face, colour);
             // edge 2-3
-        draw_edge(optr,middle_index,bottom_index, is_back_face);
+        draw_edge(optr,middle_index,bottom_index, is_back_face, colour);
     // if the user wants only the limits of the triangles (only edges) the work is done.
     if (lines_only == 1 || is_back_face) return; 
         
@@ -725,7 +776,7 @@ void draw_triangle(object3d *optr, int fidx, int i1, int is_back_face)
 
     fill_triangle_region_barycentric(optr, top_index, middle_index, top_index, bottom_index,
                                   top_index, middle_index, bottom_index,
-                                  top_point_ptr->y, middle_point_ptr->y, is_back_face);
+                                  top_point_ptr->y, middle_point_ptr->y, is_back_face, colour);
 
     // lower region, middle->bottom edge and top->bottom edge
     // fill_triangle_region(optr, middle_index, bottom_index, top_index, bottom_index,
@@ -734,7 +785,7 @@ void draw_triangle(object3d *optr, int fidx, int i1, int is_back_face)
     
     fill_triangle_region_barycentric(optr, middle_index, bottom_index, top_index, bottom_index,
                                   top_index, middle_index, bottom_index,
-                                  middle_point_ptr->y, bottom_point_ptr->y, is_back_face);
+                                  middle_point_ptr->y, bottom_point_ptr->y, is_back_face, colour);
 
     return;
 }
@@ -845,7 +896,7 @@ void draw_polygon(object3d *optr, int ti)
         }
     if (optr->has_texture == 0) 
             {
-            // TODO calculate the color of each vertex according to the lights and the orientation of the camera and object.
+            // calculate the color of each vertex according to the lights and the orientation of the camera and object.
             calculate_lighting(optr, ti);
             }
     // if it has reached this point, I must draw all its triangles
@@ -885,7 +936,14 @@ static void draw(void)
       else compute_perspective_projection_matrix();
 
 
-    // TODO update the lights' information in the camera view (both positions and directions)
+    // update the lights' information in the camera view (both positions and directions)
+    for (i = 0; i < NUM_LIGHTS; i++)
+    {
+        if (lights[i].onoff == 0) continue;               // lights that are off aren't used
+        if (lights[i].type == 0 || lights[i].type == 2)   // the sun and the spotlights have a direction
+            mxv(lights[i].camdir, M_cam, lights[i].dir);
+    }
+
 
     if (objects == 1)
         {
@@ -963,6 +1021,43 @@ void calculate_object_normals(object3d *optr)
         }
 }
 
+// Read the materials of file_name into material_table, one material per line:
+// name  ka.r ka.g ka.b  kd.r kd.g kd.b  ks.r ks.g ks.b  ns
+void load_materials(char *file_name)
+{
+    FILE *f;
+    char line[256];
+    material *m;
+    double ns;
+
+    num_materials = 0;
+    f = fopen(file_name, "r");
+    if (f == NULL)
+        {
+        printf("The materials file does not exist (%s)\n", file_name);
+        return;
+        }
+
+    while (fgets(line, sizeof(line), f) != NULL && num_materials < MAX_MATERIALS)
+        {
+        if (line[0] == '#' || line[0] == '\n' || line[0] == '\r') continue;
+
+        m = &material_table[num_materials];
+        if (sscanf(line, "%31s %lf %lf %lf %lf %lf %lf %lf %lf %lf %lf",
+                   m->name,
+                   &m->ka.r, &m->ka.g, &m->ka.b,
+                   &m->kd.r, &m->kd.g, &m->kd.b,
+                   &m->ks.r, &m->ks.g, &m->ks.b,
+                   &ns) == 11)
+            {
+            m->ns = (int) ns;
+            num_materials++;
+            }
+        }
+    fclose(f);
+    printf("%d materials read from %s\n", num_materials, file_name);
+}
+
 void read_from_file(char *file_name, object3d **foptrptr)
 {
 int i,retval;
@@ -987,6 +1082,24 @@ object3d *optr;
          optr->mptr->m[10] = 1.0;
          optr->mptr->m[15] = 1.0;
          optr->mptr->hptr = 0;
+
+         // material: a random one from the table, or a default one if there is no table
+         if (num_materials > 0)
+             {
+             i = rand() % num_materials;
+             optr->ka = material_table[i].ka;
+             optr->kd = material_table[i].kd;
+             optr->ks = material_table[i].ks;
+             optr->ns = material_table[i].ns;
+             printf("material: %s\n", material_table[i].name);
+             }
+           else
+             {
+             optr->ka.r = 1.0; optr->ka.g = 1.0; optr->ka.b = 1.0;
+             optr->kd.r = 1.0; optr->kd.g = 1.0; optr->kd.b = 1.0;
+             optr->ks.r = 0.0; optr->ks.g = 0.0; optr->ks.b = 0.0;
+             optr->ns = 1;
+             }
 
          //printf("the information goes to the object or camera list...\n");
          optr->hptr = *foptrptr;
@@ -1204,7 +1317,7 @@ if (camera == 0) // I am transforming the object
                 // analyze the selected object from above or below (by rotating!)
                 double R[16];
 
-                rotate_x(R, dir);
+                rotate_x(R, 1- dir);
                 orbit_camera(R);
             }
 
@@ -1611,7 +1724,10 @@ switch(key)
 		    }
 		break;
 	case '1':
-		// Turn the sun on/off
+		// turn the sun on/off
+		lights[0].onoff = !lights[0].onoff;
+		if (lights[0].onoff) printf("the sun is on\n");
+		  else printf("the sun is off\n");
 		break;
 	case '2':
 		// Turn the bulb on/off
@@ -1771,7 +1887,25 @@ int retval,i;
         }
 
         
-        // TODO initialize the lights
+        // initialize the lights
+        Ia.r = 0.3; Ia.g = 0.3; Ia.b = 0.3; 
+
+        // all the lights start off; each one gets its type
+        for (i = 0; i < NUM_LIGHTS; i++) lights[i].onoff = 0;
+        lights[0].type = 0;    // sun: only a direction
+        lights[1].type = 1;    // bulb: only a position
+        lights[2].type = 2;    // spotlight: position and direction
+        lights[3].type = 2;
+
+        // 0: the sun, white, on.
+        lights[0].onoff = 1;
+        lights[0].I.r = 1.0; lights[0].I.g = 1.0; lights[0].I.b = 1.0;
+        lights[0].dir[0] = 0.57735; lights[0].dir[1] = -0.57735; lights[0].dir[2] = -0.57735;
+
+
+        // a different random sequence on each run, then the material table
+        srand((unsigned) time(NULL));
+        load_materials("materials.txt");
         
         if (argc>1) read_from_file(argv[1],&object_list_ptr);
             else 
@@ -1783,7 +1917,7 @@ int retval,i;
                 { selected_ptr->mptr->m[3] = -1.0;
                 }   
             read_from_file("airplane.obj",&object_list_ptr);
-            if (selected_ptr != 0) 
+            if (selected_ptr != 0)
                 { selected_ptr->mptr->m[3] = 1.0;
                 }   
             read_from_file("airplane.obj",&object_list_ptr);

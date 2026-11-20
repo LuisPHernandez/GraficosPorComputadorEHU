@@ -37,6 +37,16 @@ typedef struct {
 } color3;
 
 /****************************
+ * Structure to store a     *
+ * material's constants     *
+ ****************************/
+typedef struct {
+    char name[32];
+    color3 ka, kd, ks;
+    int ns;
+} material;
+
+/****************************
  * Structure to store       *
  * the list of matices      *
  ****************************/
