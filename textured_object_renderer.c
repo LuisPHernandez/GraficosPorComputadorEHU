@@ -240,9 +240,17 @@ void look_at(double m[16], double E[3], double at[3], double up[3])
 void compute_camera_matrix()
 {
     int i;
-    double *c = camera_mptr->m;
+    double c[16];
 
-    if (object_view == 1 && selected_ptr != 0) c = selected_ptr->mptr->m;
+    if (object_view == 1 && selected_ptr != 0)
+        {
+        // the airplane's nose points to its +z, but a camera looks to its -z:
+        for (i = 0; i < 16; i++) c[i] = selected_ptr->mptr->m[i];
+        c[0] = -c[0]; c[4] = -c[4]; c[8]  = -c[8];
+        c[2] = -c[2]; c[6] = -c[6]; c[10] = -c[10];
+        }
+    else
+        for (i = 0; i < 16; i++) c[i] = camera_mptr->m[i];
 
     for (i = 0; i < 3; i++)
         {
@@ -345,7 +353,7 @@ void calculate_lighting(object3d *optr, int ti)
     len = sqrt(N[0]*N[0] + N[1]*N[1] + N[2]*N[2]);
     if (len == 0.0) len = 1.0;
 
-    // each light that is on adds its diffuse term: Kd · Il · (N · L)
+    // each light that is on: Kd · Il · (N · L)
     for (i = 0; i < NUM_LIGHTS; i++)
         {
         if (lights[i].onoff == 0) continue;
