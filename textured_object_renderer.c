@@ -55,6 +55,8 @@ material material_table[MAX_MATERIALS];   // materials read from materials.txt
 int num_materials;                        // how many of them were read
 #define NUM_LIGHTS 4
 light lights[NUM_LIGHTS];   // 0: sun, 1: bulb, 2: the object's spotlight, 3: the camera's spotlight
+double att_a0 = 1.0, att_a1 = 0.2, att_a2 = 0.1;    // attenuation of the lights with a position: f(d) = min(1, 1 / (a0 + a1·d + a2·d²))
+double spot_exponent = 10.0;   // Warn model
 
 // Multiply matrices m1 and m2 and store the product in matrix m. 
 void mxm(double *m, double *m1, double *m2)
@@ -339,47 +341,103 @@ void obtain_table(double* M)
 // and store it in face_table[ti].rgb
 void calculate_lighting(object3d *optr, int ti)
 {
-    double r, g, b, NL, len;
+    double r, g, b, sr, sg, sb;
+    double NL, NH, len, vlen, hlen, s, d, att;
     double *N = optr->face_table[ti].Ncam;
-    double L[3];
+    double L[3], V[3], H[3];
+    double cone;
+    point3 *p;
     int i;
 
     // ambient light: I = Ka · Ia, for each colour channel
     r = optr->ka.r * Ia.r;
     g = optr->ka.g * Ia.g;
     b = optr->ka.b * Ia.b;
+    sr = 0.0; sg = 0.0; sb = 0.0;
 
     // the normal's length is 1 unless the object was scaled
     len = sqrt(N[0]*N[0] + N[1]*N[1] + N[2]*N[2]);
     if (len == 0.0) len = 1.0;
+
+    // the face's reference point: its first vertex, in camera coordinate
+    p = &(optr->vertex_table[optr->face_table[ti].vertex_ind_table[0]].camcoord);
+
+    // V: from the face towards the camera, which is at the origin
+    if (parallel == 1)
+        {
+        V[0] = 0.0; V[1] = 0.0; V[2] = 1.0;
+        }
+    else
+        {
+        V[0] = -p->x; V[1] = -p->y; V[2] = -p->z;
+        vlen = sqrt(V[0]*V[0] + V[1]*V[1] + V[2]*V[2]);
+        if (vlen > 0.0) { V[0] /= vlen; V[1] /= vlen; V[2] /= vlen; }
+        }
 
     // each light that is on: Kd · Il · (N · L)
     for (i = 0; i < NUM_LIGHTS; i++)
         {
         if (lights[i].onoff == 0) continue;
 
+        att = 1.0;  // only lights with position are attenuated
+
         if (lights[i].type == 0)   // sun: L is the same for every face, opposite to where the light travels
             {
-            L[0] = -lights[i].camdir[0];
-            L[1] = -lights[i].camdir[1];
-            L[2] = -lights[i].camdir[2];
+                L[0] = -lights[i].camdir[0];
+                L[1] = -lights[i].camdir[1];
+                L[2] = -lights[i].camdir[2];
             }
-        else continue;             // TODO bulb and spotlight
+        
+        else if (lights[i].type == 1 || lights[i].type == 2)   // bulb: L goes from this face to the bulb
+            {
+                L[0] = lights[i].campos[0] - p->x;
+                L[1] = lights[i].campos[1] - p->y;
+                L[2] = lights[i].campos[2] - p->z;
+                d = sqrt(L[0]*L[0] + L[1]*L[1] + L[2]*L[2]);   // distance from the face to the bulb
+                if (d == 0.0) continue;                        // the bulb is exactly on the face
+                L[0] /= d; L[1] /= d; L[2] /= d;
+
+                // attenuation: the farther the bulb, the less light it gives
+                att = 1.0 / (att_a0 + att_a1*d + att_a2*d*d);
+                if (att > 1.0) att = 1.0;
+
+                if (lights[i].type == 2)   // spotlight: only the faces inside its cone get light
+                {
+                    // cosine of the angle between the cone's axis F and the ray from the light to the face, -L
+                    cone = -(L[0]*lights[i].camdir[0] + L[1]*lights[i].camdir[1] + L[2]*lights[i].camdir[2]);
+                    if (cone < lights[i].aperture) continue;   // outside the cone
+                    att *= pow(cone, spot_exponent);           // weaker towards the edge of the cone
+                }
+            }
+        else continue;
 
         NL = (N[0]*L[0] + N[1]*L[1] + N[2]*L[2]) / len;
-        if (NL > 0.0)              // faces looking away from the light get none of it
+        if (NL <= 0.0) continue;   // the light doesn't reach this face
+
+        // diffuse: Kd · Il · (N · L)
+        r += att * optr->kd.r * lights[i].I.r * NL;
+        g += att * optr->kd.g * lights[i].I.g * NL;
+        b += att * optr->kd.b * lights[i].I.b * NL;
+
+        // specular: Ks · Il · (N · H)^ns
+        H[0] = L[0] + V[0]; H[1] = L[1] + V[1]; H[2] = L[2] + V[2];
+        hlen = sqrt(H[0]*H[0] + H[1]*H[1] + H[2]*H[2]);
+        if (hlen == 0.0) continue;
+        NH = (N[0]*H[0] + N[1]*H[1] + N[2]*H[2]) / (len * hlen);
+        if (NH > 0.0)
             {
-            r += optr->kd.r * lights[i].I.r * NL;
-            g += optr->kd.g * lights[i].I.g * NL;
-            b += optr->kd.b * lights[i].I.b * NL;
+            s = pow(NH, optr->ns);
+            sr += att * optr->ks.r * lights[i].I.r * s;
+            sg += att * optr->ks.g * lights[i].I.g * s;
+            sb += att * optr->ks.b * lights[i].I.b * s;
             }
         }
 
-    // apply it to the object's true colour
-    r *= optr->rgb.r;
-    g *= optr->rgb.g;
-    b *= optr->rgb.b;
-        
+    // ambient and diffuse take the object's colour, the highlight keeps the colour of ks and the light
+    r = r * optr->rgb.r + sr * 255.0;
+    g = g * optr->rgb.g + sg * 255.0;
+    b = b * optr->rgb.b + sb * 255.0;
+
     // with several lights the sum can go over 255
     if (r > 255.0) r = 255.0;
     if (g > 255.0) g = 255.0;
@@ -618,7 +676,7 @@ void fill_horizontal_segment_barycentric(object3d *optr, double y, double xa, do
     x_right = (xa <= xb) ? xb : xa;
 
     pixel_distance = 2.0 / (double)viewport_size;
-    step_count = (int)(fabs(x_right - x_left) / pixel_distance);
+    step_count = (int)ceil(fabs(x_right - x_left) / pixel_distance);
     if (step_count == 0) step_count = 1;
 
     if (is_back_face)
@@ -669,7 +727,7 @@ void fill_triangle_region_barycentric(object3d *optr,
     if (y_start == y_end) return;
 
     pixel_distance = 2.0 / (double)viewport_size;
-    step_count = (int)(fabs(y_start - y_end) / pixel_distance);
+    step_count = (int)ceil(fabs(y_start - y_end) / pixel_distance);
     if (step_count == 0) step_count = 1;
 
     for (i = 0; i <= step_count; i++)
@@ -943,15 +1001,51 @@ static void draw(void)
     if (parallel == 1) compute_parallel_projection_matrix();
       else compute_perspective_projection_matrix();
 
+    // the selected object's spotlight, at the object's position,
+    // pointing where it points, its +z axis 
+    if (selected_ptr != 0)
+        {
+        double *m = selected_ptr->mptr->m;
+        double dlen;
+
+        lights[2].pos[0] = m[3];  lights[2].pos[1] = m[7];  lights[2].pos[2] = m[11];
+        lights[2].dir[0] = m[2];  lights[2].dir[1] = m[6];  lights[2].dir[2] = m[10];
+
+        // the axis measures 1 unless the object was scaled
+        dlen = sqrt(lights[2].dir[0]*lights[2].dir[0] + lights[2].dir[1]*lights[2].dir[1]
+                    + lights[2].dir[2]*lights[2].dir[2]);
+        if (dlen > 0.0)
+            {
+            lights[2].dir[0] /= dlen; lights[2].dir[1] /= dlen; lights[2].dir[2] /= dlen;
+            }
+        }
 
     // update the lights' information in the camera view (both positions and directions)
     for (i = 0; i < NUM_LIGHTS; i++)
     {
         if (lights[i].onoff == 0) continue;               // lights that are off aren't used
+        if (i == 3) continue;                             // the camera's spotlight is set below
+
         if (lights[i].type == 0 || lights[i].type == 2)   // the sun and the spotlights have a direction
             mxv(lights[i].camdir, M_cam, lights[i].dir);
-    }
 
+        if (lights[i].type == 1 || lights[i].type == 2)   // the bulb and the spotlights have a position
+            {
+            point3 world_pos, cam_pos;
+
+            world_pos.x = lights[i].pos[0];
+            world_pos.y = lights[i].pos[1];
+            world_pos.z = lights[i].pos[2];
+            mxp(&cam_pos, M_cam, world_pos);
+            lights[i].campos[0] = cam_pos.x;
+            lights[i].campos[1] = cam_pos.y;
+            lights[i].campos[2] = cam_pos.z;
+            }
+    }
+    
+    // the camera's spotlight is always at the camera, pointing where it looks
+    lights[3].campos[0] = 0.0; lights[3].campos[1] = 0.0; lights[3].campos[2] = 0.0;
+    lights[3].camdir[0] = 0.0; lights[3].camdir[1] = 0.0; lights[3].camdir[2] = -1.0;
 
     if (objects == 1)
         {
@@ -1738,13 +1832,22 @@ switch(key)
 		  else printf("the sun is off\n");
 		break;
 	case '2':
-		// Turn the bulb on/off
+        // turn the bulb on/off
+		lights[1].onoff = !lights[1].onoff;
+		if (lights[1].onoff) printf("the bulb is on\n");
+		  else printf("the bulb is off\n");
 		break;
 	case '3':
-		// Turn the object's spotlight on/off
+		// turn the object's spotlight on/off
+		lights[2].onoff = !lights[2].onoff;
+		if (lights[2].onoff) printf("the object's spotlight is on\n");
+		  else printf("the object's spotlight is off\n");
 		break;
 	case '4':
-		// Turn the camera's spotlight on/off 
+		// turn the camera's spotlight on/off
+		lights[3].onoff = !lights[3].onoff;
+		if (lights[3].onoff) printf("the camera's spotlight is on\n");
+		  else printf("the camera's spotlight is off\n");
 		break;
 	case '+':
 		if (camera == 2) 
@@ -1898,7 +2001,7 @@ int retval,i;
         // initialize the lights
         Ia.r = 0.3; Ia.g = 0.3; Ia.b = 0.3; 
 
-        // all the lights start off; each one gets its type
+        // all the lights start off
         for (i = 0; i < NUM_LIGHTS; i++) lights[i].onoff = 0;
         lights[0].type = 0;    // sun: only a direction
         lights[1].type = 1;    // bulb: only a position
@@ -1910,6 +2013,18 @@ int retval,i;
         lights[0].I.r = 1.0; lights[0].I.g = 1.0; lights[0].I.b = 1.0;
         lights[0].dir[0] = 0.57735; lights[0].dir[1] = -0.57735; lights[0].dir[2] = -0.57735;
 
+        // 1: the bulb, white, off.
+        lights[1].I.r = 1.0; lights[1].I.g = 1.0; lights[1].I.b = 1.0;
+        lights[1].pos[0] = 0.0; lights[1].pos[1] = 1.5; lights[1].pos[2] = 1.0;
+
+        // 2: the selected object's spotlight, and 3: the camera's spotlight. White and off.
+        // Their positions and directions are updated in every draw, from the object and the camera.
+        // aperture is the cosine of the cone's half angle: cos(20 degrees) = 0.94
+        for (i = 2; i <= 3; i++)
+            {
+            lights[i].I.r = 1.0; lights[i].I.g = 1.0; lights[i].I.b = 1.0;
+            lights[i].aperture = 0.94;
+            }
 
         // a different random sequence on each run, then the material table
         srand((unsigned) time(NULL));
@@ -1918,7 +2033,7 @@ int retval,i;
         if (argc>1) read_from_file(argv[1],&object_list_ptr);
             else 
             {
-            // load some object[s] by default
+            // load some objects by default
             
             read_from_file("airplane.obj",&object_list_ptr);
             if (selected_ptr != 0) 
