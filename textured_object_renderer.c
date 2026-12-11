@@ -294,7 +294,8 @@ void compute_perspective_projection_matrix()
     M_proj[14] = -1;
 }
 
-// TODO obtain the coordinates of the object's vertices and normal vectors in the camera reference system
+// Obtain the coordinates of the object's vertices and normal vectors in the camera reference system,
+// and project the vertices
 void obtain_camera_view(object3d *optr)
 {
     int i;
@@ -303,8 +304,7 @@ void obtain_camera_view(object3d *optr)
     // M = M_cam · M_obj
     mxm(M, M_cam, optr->mptr->m);
 
-    // TODO  get point in the viewer coordinate system and project it
-    // TODO get the vectors in camera system-
+    // each vertex: its point in camera coordinates, projected, and its normal in camera coordinates
     for (i = 0; i<optr->num_vertices; i++) 
         { 
             // get viewer coordinates
@@ -313,11 +313,8 @@ void obtain_camera_view(object3d *optr)
             // Get projected coordinates
             mxp(&(optr->vertex_table[i].proedcoord), M_proj, optr->vertex_table[i].camcoord);
 
-            // TODO change
             // get normal vector in camera coordinates
-            optr->vertex_table[i].Ncam[0] = optr->vertex_table[i].N[0];
-            optr->vertex_table[i].Ncam[1] = optr->vertex_table[i].N[1];
-            optr->vertex_table[i].Ncam[2] = optr->vertex_table[i].N[2];
+            mxv(optr->vertex_table[i].Ncam, M, optr->vertex_table[i].N);
         }
         
     // get the face normal in the viewer coordinate system 
@@ -337,16 +334,14 @@ void obtain_table(double* M)
 {
 }
 
-// Compute the colour seen on face ti, from the object's material and the lights,
-// and store it in face_table[ti].rgb
-void calculate_lighting(object3d *optr, int ti)
+// Compute the colour seen at point p (in camera coordinates) with normal N,
+// from the object's material and the lights.
+void light_point(object3d *optr, point3 *p, double *N, unsigned char *colour)
 {
     double r, g, b, sr, sg, sb;
     double NL, NH, len, vlen, hlen, s, d, att;
-    double *N = optr->face_table[ti].Ncam;
     double L[3], V[3], H[3];
     double cone;
-    point3 *p;
     int i;
 
     // ambient light: I = Ka · Ia, for each colour channel
@@ -359,10 +354,7 @@ void calculate_lighting(object3d *optr, int ti)
     len = sqrt(N[0]*N[0] + N[1]*N[1] + N[2]*N[2]);
     if (len == 0.0) len = 1.0;
 
-    // the face's reference point: its first vertex, in camera coordinate
-    p = &(optr->vertex_table[optr->face_table[ti].vertex_ind_table[0]].camcoord);
-
-    // V: from the face towards the camera, which is at the origin
+    // V: from the point towards the camera, which is at the origin
     if (parallel == 1)
         {
         V[0] = 0.0; V[1] = 0.0; V[2] = 1.0;
@@ -381,29 +373,29 @@ void calculate_lighting(object3d *optr, int ti)
 
         att = 1.0;  // only lights with position are attenuated
 
-        if (lights[i].type == 0)   // sun: L is the same for every face, opposite to where the light travels
+        if (lights[i].type == 0)   // sun: L is the same for every point, opposite to where the light travels
             {
                 L[0] = -lights[i].camdir[0];
                 L[1] = -lights[i].camdir[1];
                 L[2] = -lights[i].camdir[2];
             }
         
-        else if (lights[i].type == 1 || lights[i].type == 2)   // bulb: L goes from this face to the bulb
+        else if (lights[i].type == 1 || lights[i].type == 2)   // bulb: L goes from this point to the bulb
             {
                 L[0] = lights[i].campos[0] - p->x;
                 L[1] = lights[i].campos[1] - p->y;
                 L[2] = lights[i].campos[2] - p->z;
-                d = sqrt(L[0]*L[0] + L[1]*L[1] + L[2]*L[2]);   // distance from the face to the bulb
-                if (d == 0.0) continue;                        // the bulb is exactly on the face
+                d = sqrt(L[0]*L[0] + L[1]*L[1] + L[2]*L[2]);   // distance from the point to the bulb
+                if (d == 0.0) continue;                        // the bulb is exactly on the point
                 L[0] /= d; L[1] /= d; L[2] /= d;
 
                 // attenuation: the farther the bulb, the less light it gives
                 att = 1.0 / (att_a0 + att_a1*d + att_a2*d*d);
                 if (att > 1.0) att = 1.0;
 
-                if (lights[i].type == 2)   // spotlight: only the faces inside its cone get light
+                if (lights[i].type == 2)   // spotlight: only the points inside its cone get light
                 {
-                    // cosine of the angle between the cone's axis F and the ray from the light to the face, -L
+                    // cosine of the angle between the cone's axis F and the ray from the light to the point, -L
                     cone = -(L[0]*lights[i].camdir[0] + L[1]*lights[i].camdir[1] + L[2]*lights[i].camdir[2]);
                     if (cone < lights[i].aperture) continue;   // outside the cone
                     att *= pow(cone, spot_exponent);           // weaker towards the edge of the cone
@@ -412,7 +404,7 @@ void calculate_lighting(object3d *optr, int ti)
         else continue;
 
         NL = (N[0]*L[0] + N[1]*L[1] + N[2]*L[2]) / len;
-        if (NL <= 0.0) continue;   // the light doesn't reach this face
+        if (NL <= 0.0) continue;   // the light doesn't reach this point
 
         // diffuse: Kd · Il · (N · L)
         r += att * optr->kd.r * lights[i].I.r * NL;
@@ -443,15 +435,39 @@ void calculate_lighting(object3d *optr, int ti)
     if (g > 255.0) g = 255.0;
     if (b > 255.0) b = 255.0;
 
-    optr->face_table[ti].rgb[0] = (unsigned char) r;
-    optr->face_table[ti].rgb[1] = (unsigned char) g;
-    optr->face_table[ti].rgb[2] = (unsigned char) b;
+    colour[0] = (unsigned char) r;
+    colour[1] = (unsigned char) g;
+    colour[2] = (unsigned char) b;
 }
 
+// Light face ti. In flat mode (flatmode == 1) the whole face gets a single colour,
+// computed with its normal at its first vertex. In smooth mode each vertex gets its own colour,
+// computed with its own normal, and the colours are interpolated when the face is drawn.
+void calculate_lighting(object3d *optr, int ti)
+{
+    int k, ind;
+
+    if (flatmode == 1)
+        {
+        ind = optr->face_table[ti].vertex_ind_table[0];
+        light_point(optr, &(optr->vertex_table[ind].camcoord),
+                    optr->face_table[ti].Ncam, optr->face_table[ti].rgb);
+        }
+    else
+        {
+        for (k = 0; k < optr->face_table[ti].num_vertices; k++)
+            {
+            ind = optr->face_table[ti].vertex_ind_table[k];
+            light_point(optr, &(optr->vertex_table[ind].camcoord),
+                        optr->vertex_table[ind].Ncam, optr->vertex_table[ind].rgb);
+            }
+        }
+}
 
 void draw_edge(object3d *optr, int ind1, int ind2, int is_back_face, unsigned char *colour)
 {
     unsigned char *colorv;
+    unsigned char *c1, *c2;
     point3 *p1ptr, *p2ptr;
     double u1, v1, u2, v2;
     double dx, dy, dz, du, dv;
@@ -517,6 +533,15 @@ void draw_edge(object3d *optr, int ind1, int ind2, int is_back_face, unsigned ch
             v = v1 + t*dv;
             colorv = texture_color(u, v);
             glColor3ub(colorv[0], colorv[1], colorv[2]);
+            }
+        else if ((!is_back_face) && flatmode == 0)
+            {
+            // smooth: mix the two ends' colours according to how far along the edge we are
+            c1 = optr->vertex_table[ind1].rgb;
+            c2 = optr->vertex_table[ind2].rgb;
+            glColor3ub((unsigned char)((1.0 - t)*c1[0] + t*c2[0]),
+                       (unsigned char)((1.0 - t)*c1[1] + t*c2[1]),
+                       (unsigned char)((1.0 - t)*c1[2] + t*c2[2]));
             }
         glVertex3f((float)x, (float)y, (float)z);
         }
@@ -651,6 +676,18 @@ int barycentric_weights(double px, double py,
     return 1;
 }
 
+// Mix three colour values with barycentric weights, keeping the result between 0 and 255
+// (for points on the triangle's border the weights can fall slightly outside [0, 1])
+unsigned char mix3(double alpha, unsigned char c0, double beta, unsigned char c1,
+                   double gamma, unsigned char c2)
+{
+    double c = alpha*c0 + beta*c1 + gamma*c2;
+
+    if (c < 0.0) c = 0.0;
+    if (c > 255.0) c = 255.0;
+    return (unsigned char) c;
+}
+
 // Draws one row at a height y.
 // For each pixel, computes barycentric weights against the triangle's
 // three vertices and uses them to get z, u, v.
@@ -663,6 +700,7 @@ void fill_horizontal_segment_barycentric(object3d *optr, double y, double xa, do
     double alpha, beta, gamma;
     double x_left, x_right, pixel_distance, x, z, u, v;
     unsigned char *colorv;
+    unsigned char *c0, *c1, *c2;
     int step_count, i;
 
     p0ptr = &(optr->vertex_table[ind0].proedcoord);
@@ -700,12 +738,22 @@ void fill_horizontal_segment_barycentric(object3d *optr, double y, double xa, do
 
         if ((!is_back_face) && optr->has_texture)
             {
-            u = alpha*u0 + beta*u1 + gamma*u2;
-            v = alpha*v0 + beta*v1 + gamma*v2;
-            colorv = texture_color(u, v);
-            glColor3ub(colorv[0], colorv[1], colorv[2]);
+                u = alpha*u0 + beta*u1 + gamma*u2;
+                v = alpha*v0 + beta*v1 + gamma*v2;
+                colorv = texture_color(u, v);
+                glColor3ub(colorv[0], colorv[1], colorv[2]);
             }
-        glVertex3f((float)x, (float)y, (float)z);
+        else if ((!is_back_face) && flatmode == 0)
+            {
+                // smooth: mix the three vertices' colours with the same weights as z
+                c0 = optr->vertex_table[ind0].rgb;
+                c1 = optr->vertex_table[ind1].rgb;
+                c2 = optr->vertex_table[ind2].rgb;
+                glColor3ub(mix3(alpha, c0[0], beta, c1[0], gamma, c2[0]),
+                        mix3(alpha, c0[1], beta, c1[1], gamma, c2[1]),
+                        mix3(alpha, c0[2], beta, c1[2], gamma, c2[2]));
+            }
+            glVertex3f((float)x, (float)y, (float)z);
         }
     glEnd();
 }
@@ -815,14 +863,6 @@ void draw_triangle(object3d *optr, int fidx, int i1, int is_back_face)
     top_point_ptr    = &(optr->vertex_table[top_index].proedcoord);
     middle_point_ptr = &(optr->vertex_table[middle_index].proedcoord);
     bottom_point_ptr = &(optr->vertex_table[bottom_index].proedcoord);
-
-        // draw the 3 vertices
-        glBegin( GL_POINTS ); 
-        glColor3ub(colour[0],colour[1],colour[2]); // the vertices are drawn with white colour
-        glVertex3f(top_point_ptr->x, top_point_ptr->y, top_point_ptr->z );
-        glVertex3f(middle_point_ptr->x, middle_point_ptr->y, middle_point_ptr->z );
-        glVertex3f(bottom_point_ptr->x, bottom_point_ptr->y, bottom_point_ptr->z );
-        glEnd(); 
             
             // edge 1-2
         draw_edge(optr,top_index,bottom_index, is_back_face, colour);
@@ -1055,7 +1095,7 @@ static void draw(void)
             for (auxptr =object_list_ptr; auxptr != 0; auxptr = auxptr->hptr)
                 {
                 if (object_view == 1 && auxptr == selected_ptr) continue;
-                // TODO record how the camera sees the object in the object's own structure.
+                // record how the camera sees the object in the object's own structure
                 obtain_camera_view(auxptr);
                 //printf("I have the object in the camera view\n");
                 for (i =0; i < auxptr->num_faces; i++)
@@ -1066,7 +1106,7 @@ static void draw(void)
             }
         else
             {
-            // TODO record how the camera sees the object in the object's own structure.
+            // record how the camera sees the object in the object's own structure
             obtain_camera_view(selected_ptr);
             for (i =0; i < selected_ptr->num_faces; i++)
                 {
@@ -1076,7 +1116,7 @@ static void draw(void)
         }
     else
         {
-        // TODO record how the camera sees the object in the object's own structure.
+        // record how the camera sees the object in the object's own structure
         obtain_camera_view(selected_ptr);
         draw_polygon(selected_ptr,face_index);
         }
@@ -1087,7 +1127,7 @@ static void draw(void)
 // N = (P1 - P0) x (P2 - P0).
 void calculate_object_normals(object3d *optr)
 {
-    int i, ind0, ind1, ind2;
+    int i, k, ind, ind0, ind1, ind2;
     double a[3], b[3], len;
     double *N;
     point3 *p0, *p1, *p2;
@@ -1113,6 +1153,37 @@ void calculate_object_normals(object3d *optr)
         N[2] = a[0]*b[1] - a[1]*b[0];
 
         // make it length 1
+        len = sqrt(N[0]*N[0] + N[1]*N[1] + N[2]*N[2]);
+        if (len > 0.0)
+            {
+            N[0] /= len;
+            N[1] /= len;
+            N[2] /= len;
+            }
+        }
+    
+    // vertex normals: the average of the normals of all the faces that share each vertex
+    for (i = 0; i < optr->num_vertices; i++)
+        {
+        optr->vertex_table[i].N[0] = 0.0;
+        optr->vertex_table[i].N[1] = 0.0;
+        optr->vertex_table[i].N[2] = 0.0;
+        }
+
+    // each face adds its normal to each of its vertices
+    for (i = 0; i < optr->num_faces; i++)
+        for (k = 0; k < optr->face_table[i].num_vertices; k++)
+            {
+            ind = optr->face_table[i].vertex_ind_table[k];
+            optr->vertex_table[ind].N[0] += optr->face_table[i].N[0];
+            optr->vertex_table[ind].N[1] += optr->face_table[i].N[1];
+            optr->vertex_table[ind].N[2] += optr->face_table[i].N[2];
+            }
+
+    // make each sum length 1
+    for (i = 0; i < optr->num_vertices; i++)
+        {
+        N = optr->vertex_table[i].N;
         len = sqrt(N[0]*N[0] + N[1]*N[1] + N[2]*N[2]);
         if (len > 0.0)
             {
@@ -1276,6 +1347,30 @@ void rotate_z(double m[16], int dir)
     m[15] = 1.0;
 }
 
+// Rotate the sun (rotation mode) or move the bulb (translation mode) around or along a world axis.
+// axis: 0 -> x, 1 -> y, 2 -> z
+void transform_light(int axis, int dir)
+{
+    double R[16], new_dir[3];
+    double step = 0.1;
+
+    if (transformation == 'r')
+    {
+        if (axis == 0) rotate_x(R, dir);
+          else if (axis == 1) rotate_y(R, dir);
+          else rotate_z(R, dir);
+        mxv(new_dir, R, lights[0].dir);
+        lights[0].dir[0] = new_dir[0];
+        lights[0].dir[1] = new_dir[1];
+        lights[0].dir[2] = new_dir[2];
+    }
+    else
+    {
+        if (dir == 0) step = -step;
+        lights[1].pos[axis] += step;
+    }
+}
+
 // Matrix that translates 0.02 along an axis.
 // axis: 0=x, 1=y, 2=z
 // dir = 1 means right/up/in, dir = 0 means left/down/out
@@ -1379,9 +1474,10 @@ if (camera == 0) // I am transforming the object
         }
       }
     else   // transforming the lights
-      {
-      // rotate the sun or move the bulb
-      }
+    {
+        // rotate the sun or move the bulb
+        transform_light(0, dir);
+    }
 }
 
 void y_transformation(int dir)
@@ -1426,9 +1522,10 @@ if (camera == 0) // I am transforming the object
         }
       }
     else   // transforming the lights
-      {
-      // rotate the sun or move the bulb
-      }
+    {
+        // rotate the sun or move the bulb
+        transform_light(1, dir);
+    }   
 }
 
 void z_transformation(int dir)
@@ -1494,9 +1591,10 @@ if (camera == 0) // I am transforming the object
         }
       }
     else   // transforming the lights
-      {
-      // move the bulb in the world or rotate the sun?
-      }
+    {
+        // move the bulb in the world or rotate the sun?
+        transform_light(2, dir);
+    }
 }
 
 void undo()
@@ -1618,6 +1716,28 @@ void scale_view_volume(int dir)
         proj_perspective_left *= k;   proj_perspective_right *= k;
         proj_perspective_bottom *= k; proj_perspective_top *= k;
         }
+}
+
+// Widen (dir == 1) or narrow (dir == 0) the cone of both spotlights by 2 degrees.
+// aperture stores the cosine of the cone's half angle, so the angle is recovered with acos.
+void change_spotlight_aperture(int dir)
+{
+    int i;
+    double angle;
+    double step      = 2.0  * 3.14159265358979 / 180.0;   // 2 degrees
+    double min_angle = 2.0  * 3.14159265358979 / 180.0;   // never narrower than 2 degrees
+    double max_angle = 80.0 * 3.14159265358979 / 180.0;   // never wider than 80 degrees
+
+    for (i = 2; i <= 3; i++)
+    {
+        angle = acos(lights[i].aperture);
+        if (dir == 1) angle += step;
+          else angle -= step;
+        if (angle < min_angle) angle = min_angle;
+        if (angle > max_angle) angle = max_angle;
+        lights[i].aperture = cos(angle);
+    }
+    printf("spotlight aperture: %.0f degrees\n", angle * 180.0 / 3.14159265358979);
 }
 
 void print_state()
@@ -1851,7 +1971,9 @@ switch(key)
 		break;
 	case '+':
 		if (camera == 2) 
-		    {// Increase the spotlight aperture
+		    {
+                // Increase the spotlight aperture
+		        change_spotlight_aperture(1);
 		    }
 		else 
 		    {
@@ -1871,9 +1993,11 @@ switch(key)
 		break;
 	case '-':
 		if (camera == 2) 
-		    {// Decrease the spotlight aperture
+		    {
+                // Decrease the spotlight aperture
+		        change_spotlight_aperture(0);
 		    }
-		  else 
+		else 
 		    {
 		    if (camera == 1)
 		        {// Decrease the camera's viewing volume
